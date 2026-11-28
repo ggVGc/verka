@@ -658,7 +658,7 @@ impl Loop<'_> {
     }
 
     /// Complete or abandon the interaction under the navigator's cursor, then
-    /// move on to the row the list shows next.
+    /// return to its parent or move on to the row the list shows next.
     fn finish_from_navigator(&mut self, finished: CompletionState) -> Result<Handled> {
         let Some(interaction) = self.app.interactions.current(&self.app.session_id).cloned() else {
             return Ok(Handled::Done);
@@ -667,6 +667,11 @@ impl Loop<'_> {
         // finishing it is the same action — and the same local status update
         // — as the `C` and `Z` bound directly on the Events view.
         if !session::finish_interaction(self.app, self.client, self.live, finished) {
+            return Ok(Handled::Done);
+        }
+        // Finishing a branch queued its parent to open. Let that request run
+        // before the navigator chooses a different interaction or resets.
+        if self.app.interactions.parent(&interaction.id).is_some() {
             return Ok(Handled::Done);
         }
         // Completion is a Session property the server owns, so the row is
