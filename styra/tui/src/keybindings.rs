@@ -43,7 +43,7 @@ bindings! { GLOBAL = "Global";
         => Action::GlobalBaseBranch;
     GLOBAL_INTEGRATE: [Key::ch('I')] => Action::GlobalIntegrate;
     GLOBAL_MESSAGES: [Key::ch('M')] => Action::GlobalMessages;
-    GLOBAL_RAW: [Key::ctrl('r')] => Action::GlobalRaw;
+    GLOBAL_RAW: [Key::alt_code(KeyCode::Char('r'))] => Action::GlobalRaw;
     GLOBAL_LOG: [Key::ctrl('l')] => Action::GlobalLog;
     GLOBAL_TRANSCRIPT: [Key::ch('T')] => Action::GlobalTranscript;
     GLOBAL_DETAILS: [Key::ctrl('s')] => Action::GlobalDetails;
@@ -97,7 +97,7 @@ bindings! { EVENTS = "Events and previews";
     EVENTS_LINKS: [Key::ch('f')]
         => Action::EventsLinks;
     EVENTS_COPY: [Key::ch('y')] => Action::EventsCopy;
-    EVENTS_RENAME: [Key::alt_code(KeyCode::Char('r'))] => Action::EventsRename;
+    EVENTS_RENAME: [Key::ctrl('r')] => Action::EventsRename;
     EVENTS_RUN: [Key::ch('r')] => Action::EventsRun;
     EVENTS_TEST: [Key::ch('R')] => Action::EventsTest;
     EVENTS_PARENT: [Key::ctrl('p')] => Action::EventsParent;

@@ -333,7 +333,6 @@ fn navigator_keeps_focus_when_toggling_diff_and_switching_interactions() {
 
 #[test]
 fn only_the_navigator_close_keys_dismiss_it() {
-    use crossterm::event::KeyModifiers;
     for (key, stays_open) in [
         (KeyCode::Char('b').into(), true),
         (KeyCode::F(12).into(), true),
@@ -342,10 +341,7 @@ fn only_the_navigator_close_keys_dismiss_it() {
         (KeyCode::Char('j').into(), true),
         // Rename opens its prompt over the navigator rather than
         // dismissing it.
-        (
-            crossterm::event::KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT),
-            true,
-        ),
+        (crate::keybindings::EVENTS_RENAME.press().unwrap(), true),
         (KeyCode::Enter.into(), false),
         (KeyCode::Esc.into(), false),
         (KeyCode::Char('a').into(), false),
