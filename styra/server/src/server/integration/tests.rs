@@ -1540,6 +1540,48 @@ fn standalone_rebase_updates_the_base_and_keeps_the_interaction() {
 }
 
 #[test]
+fn standalone_rebase_allows_a_checkout_shared_only_with_its_own_branches() {
+    let fixture = Fixture::new();
+    fixture.feature();
+    std::fs::write(fixture.host.join("upstream"), "upstream\n").unwrap();
+    SystemGit.commit_all(&fixture.host, "upstream").unwrap();
+    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let (child, child_path) = fixture.branch_record(&fixture.id, CompletionState::Active);
+    let (_, grandchild_path) = fixture.branch_record(&child, CompletionState::Active);
+    for path in [&child_path, &grandchild_path] {
+        journal::store_session_checkout(path, &fixture.checkout).unwrap();
+    }
+    let (_, unrelated_path) = fixture.branch_record("another-interaction", CompletionState::Active);
+    journal::store_session_checkout(&unrelated_path, &fixture.checkout).unwrap();
+
+    let error = fixture.state.start_rebase(&fixture.id).unwrap_err();
+    assert!(
+        error.to_string().contains("another active interaction"),
+        "{error:#}"
+    );
+    assert!(!fixture.session.join("rebase.json").exists());
+    assert!(
+        fixture.state.start_rebase(&child).is_err(),
+        "a branch must not rebase its parent's checkout"
+    );
+
+    journal::store_session_completed(&unrelated_path, CompletionState::Abandoned).unwrap();
+    fixture.state.start_rebase(&fixture.id).unwrap();
+    let status = wait_for_rebase(&fixture);
+    assert!(status.succeeded, "{}", status.message);
+    assert_eq!(
+        journal::read_session_checkout(&fixture.session)
+            .unwrap()
+            .unwrap()
+            .branched_from
+            .unwrap()
+            .commit,
+        source
+    );
+    assert!(fixture.path().join("upstream").exists());
+}
+
+#[test]
 fn standalone_rebase_rejects_dirty_or_sealed_interactions() {
     let fixture = Fixture::new();
     std::fs::write(fixture.path().join("file"), "dirty\n").unwrap();

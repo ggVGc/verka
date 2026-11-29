@@ -15,6 +15,25 @@ fn store_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
+/// The Sessions branched, directly or through other branches, from `id`.
+fn descendants<'a>(sessions: &'a [SessionSummary], id: &str) -> HashSet<&'a str> {
+    let mut found = HashSet::new();
+    let mut pending = vec![id];
+    while let Some(parent) = pending.pop() {
+        for session in sessions {
+            if session
+                .origin
+                .as_ref()
+                .is_some_and(|origin| origin.session_id == parent)
+                && found.insert(session.id.as_str())
+            {
+                pending.push(&session.id);
+            }
+        }
+    }
+    found
+}
+
 fn store_status(path: &Path, status: &RebaseStatus) -> Result<()> {
     store_json(path, status)
 }
@@ -96,13 +115,27 @@ impl ServerState {
             .to_path_buf();
         let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
         let sessions = journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
-        anyhow::ensure!(
-            !self
-                .checkouts_in_use(&sessions, &workspace.id)?
-                .iter()
-                .any(|(holder, held)| holder != id && held == &path),
-            "another active interaction shares this checkout"
-        );
+        // Branches of this interaction work on its behalf, so they may share
+        // the checkout as long as none of them is in the middle of a turn.
+        let descendants = descendants(&sessions, id);
+        for (holder, held) in self.checkouts_in_use(&sessions, &workspace.id)? {
+            if holder == id || held != path {
+                continue;
+            }
+            anyhow::ensure!(
+                descendants.contains(holder.as_str()),
+                "another active interaction shares this checkout"
+            );
+            if let Ok(branch) = self.interaction(&holder) {
+                anyhow::ensure!(
+                    matches!(
+                        branch.activity.activity(),
+                        InteractionActivity::Pending | InteractionActivity::Stopped
+                    ),
+                    "wait for branch {holder} to become idle before rebasing"
+                );
+            }
+        }
         let record = session.path.join("rebase.json");
         let in_progress = self.inner.git.rebase_in_progress(&path)?;
         anyhow::ensure!(!(in_progress && (target.is_some() || restore.is_some())),
