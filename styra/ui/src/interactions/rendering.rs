@@ -2,7 +2,7 @@ use super::*;
 impl InteractionState {
     /// The status block an unselected row starts with.
     pub fn block(&self) -> Span<'static> {
-        status_block(self.status, false)
+        status_block(self.status, false, self.rate_limited.is_some())
     }
 
     /// The labels an unselected row carries after its name.
@@ -667,7 +667,7 @@ fn interaction_cells(
     let mut main = vec![
         Span::raw(workspace_edge),
         Span::styled(edge.clone(), Style::default().fg(theme::INACTIVE)),
-        status_block(*status, *selected),
+        status_block(*status, *selected, rate_limited.is_some()),
         Span::raw(" "),
     ];
     // Work left uncommitted is flagged ahead of the prompt, where the eye
@@ -869,11 +869,20 @@ pub(crate) const LAST_MESSAGE_COLOR: ratatui::style::Color = theme::SUBORDINATE_
 /// so the state reads from the color down the left edge of the list and from
 /// the shape up close. The cursor lights its row's block up, so the status
 /// still reads under it.
-pub(crate) fn status_block(status: InteractionStatus, selected: bool) -> Span<'static> {
+pub(crate) fn status_block(
+    status: InteractionStatus,
+    selected: bool,
+    rate_limited: bool,
+) -> Span<'static> {
     let (marker, color) = status_marker(status);
+    let background_status = if status == InteractionStatus::Idle && rate_limited {
+        InteractionStatus::IdleFailed
+    } else {
+        status
+    };
     let style = Style::default()
         .fg(color)
-        .bg(status_background(status, selected))
+        .bg(status_background(background_status, selected))
         .add_modifier(Modifier::BOLD);
     // The running indicator is already as wide as the block.
     if matches!(status, InteractionStatus::Running { .. }) {
