@@ -256,8 +256,8 @@ pub fn run() -> Result<()> {
         .socket
         .clone()
         .or_else(|| styra_server::paths::default_socket().ok());
-    if let Some(socket) = log_socket {
-        let log_path = logging::path_for_socket(&socket);
+    if let Some(socket) = &log_socket {
+        let log_path = logging::path_for_socket(socket);
         logging::install(&log_path, cli.socket.is_none())?;
         tracing::info!(
             target: "styra_tui::startup",
@@ -266,6 +266,7 @@ pub fn run() -> Result<()> {
             "TUI logging started"
         );
     }
+    logging::install_panic_hook(log_socket.is_some());
     let config = Defaults;
 
     // `--standalone` never involves a socket, so it is settled before one is

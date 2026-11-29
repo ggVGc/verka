@@ -49,6 +49,51 @@ pub(crate) fn install(path: &Path, private_parent: bool) -> Result<()> {
     install_file(file)
 }
 
+/// Record every panic in the TUI log, with a backtrace, before it is reported
+/// anywhere else. The default hook writes to stderr while the alternate screen
+/// is still up, and unwinding then restores the terminal and wipes the report
+/// with it, so a panicking TUI otherwise just disappears.
+///
+/// A panic on the main thread ends the TUI: the terminal is put back first so
+/// the default report stays readable once the process has gone. One on a
+/// worker thread leaves the UI running, so it is only logged — unless there is
+/// no log (`logged` is false), when stderr is the only place left to say it.
+pub(crate) fn install_panic_hook(logged: bool) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let main = thread.name() == Some("main");
+        tracing::error!(
+            target: "styra_tui::panic",
+            thread = thread.name().unwrap_or("unnamed"),
+            backtrace = %std::backtrace::Backtrace::force_capture(),
+            "{info}"
+        );
+        if main && crossterm::terminal::is_raw_mode_enabled().unwrap_or(false) {
+            restore_terminal();
+        }
+        if main || !logged {
+            default(info);
+        }
+    }));
+}
+
+/// What dropping the TUI's terminal does, done early enough that the panic
+/// report written next lands on the ordinary screen.
+fn restore_terminal() {
+    use crossterm::event::DisableBracketedPaste;
+    use crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
+    disable_raw_mode().ok();
+    let mut stdout = io::stdout();
+    crossterm::execute!(
+        stdout,
+        DisableBracketedPaste,
+        LeaveAlternateScreen,
+        crossterm::cursor::Show
+    )
+    .ok();
+}
+
 fn install_file(file: File) -> Result<()> {
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(Level::DEBUG)
