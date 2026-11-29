@@ -1,3 +1,5 @@
+- Detect if agent tries to write to ro-mounted paths:
+  - Stop interaction and ask user if it's okay (if enabled through interaction option)
 - New interaction mode:
   - Runs all actions in new branch and worktree, brings in only the final message into the source interaction, pending to be sent as part of the context for the next user message (marked as agent message)
 - Configurable worktree directory, not necessarily owned by styra
