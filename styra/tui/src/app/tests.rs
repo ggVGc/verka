@@ -44,6 +44,26 @@ fn display_choices_survive_the_screen_they_were_made_on() {
     assert_eq!(next.recent_models, vec!["gpt-5.6-sol".to_owned()]);
 }
 
+/// Fetching an Interaction refreshes its remembered first message, so an
+/// entry kept from an earlier visit cannot outlive the history it came from.
+#[test]
+fn fetching_an_interaction_refreshes_its_remembered_first_message() {
+    let mut app = app();
+    app.interactions
+        .note_first_message("session-2", "remembered".into());
+
+    let mut next = App::new(app.selection.clone(), "session-2");
+    next.push_event(AgentEvent::UserMessage {
+        text: "fetched".into(),
+    });
+    next.adopt(app.take_operator_state());
+
+    assert_eq!(
+        next.interactions.first_message("session-2"),
+        Some("fetched")
+    );
+}
+
 #[test]
 fn the_interactions_listing_keeps_where_branch_markers_lead() {
     use styra_protocol::event::BranchDirection;

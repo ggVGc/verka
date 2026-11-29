@@ -199,6 +199,7 @@ pub(crate) enum Action {
     InteractionsStopped,
     InteractionsTimeFilter,
     InteractionsResponses,
+    InteractionsExpand,
     InteractionsComplete,
     InteractionsAbandon,
     InteractionsTags,
@@ -552,6 +553,9 @@ impl Action {
             Self::InteractionsStopped => "show/hide stopped",
             Self::InteractionsTimeFilter => "time filter: past day / past 3 days / past week / disabled",
             Self::InteractionsResponses => "show/hide each row's last response",
+            Self::InteractionsExpand => {
+                "expand the selected row, wherever it moves: its full name and first message"
+            }
             Self::InteractionsComplete => "mark selected completed and stop it",
             Self::InteractionsAbandon => "mark selected abandoned and stop it",
             Self::InteractionsTags => "edit the selected interaction's tags",

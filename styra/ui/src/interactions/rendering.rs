@@ -50,6 +50,10 @@ const UNSELECTED_ROW_FADE: u16 = 2;
 /// Additional fading for supporting text on rows other than the cursor's.
 const UNSELECTED_FADE: u16 = 2;
 
+/// How far, in tenths, the rows around an expanded one fade toward the
+/// background, on top of their usual fading.
+const EXPANDED_DIM: u16 = 5;
+
 /// How far, in tenths, the cursor's row has the text after its name lifted
 /// toward [`theme::TEXT`].
 const SELECTED_BRIGHTEN: u16 = 4;
@@ -113,11 +117,22 @@ pub fn render(frame: &mut Frame, view: &InteractionNavigator<'_>, area: Rect) ->
     // Top-level interactions have a faint background; branches stay darker.
     // The background also covers each interaction's message line.
     // The cursor's row is drawn on a slightly lighter tint in its place.
+    let expanded = view.rows.iter().any(is_expanded);
     let mut items = view
         .rows
         .iter()
         .map(|row| {
             let mut item = row_item(row, view.all_workspaces, inner.width.into(), &widths);
+            // While a row is expanded, every other row and heading is dimmed,
+            // so the first message beneath it stands out.
+            if expanded && !is_expanded(row) {
+                for line in &mut item {
+                    line.style = faded_style(line.style, EXPANDED_DIM);
+                    for span in &mut line.spans {
+                        span.style = faded_style(span.style, EXPANDED_DIM);
+                    }
+                }
+            }
             match row {
                 InteractionRow::Workspace(_) => {}
                 InteractionRow::Interaction {
@@ -158,7 +173,7 @@ pub fn render(frame: &mut Frame, view: &InteractionNavigator<'_>, area: Rect) ->
     // foot of the pane empty, as `List` would.
     let lines = items.into_iter().flatten().collect::<Vec<_>>();
     let viewport = usize::from(inner.height);
-    let offset = scroll_offset(view, selected, viewport, lines.len());
+    let offset = scroll_offset(view, selected, viewport, lines.len(), &widths);
     let above = offset;
     let below = lines.len().saturating_sub(offset + viewport);
     let mut block = block;
@@ -178,8 +193,9 @@ pub fn render(frame: &mut Frame, view: &InteractionNavigator<'_>, area: Rect) ->
         frame.render_widget(line, line_area);
     }
     if let (Some(selected), true) = (selected, inner.x > area.x) {
-        let start = view.rows[..selected].iter().map(row_height).sum::<usize>();
-        let end = start + row_height(&view.rows[selected]);
+        let height = |row: &InteractionRow<'_>| row_height(row, view.all_workspaces, &widths);
+        let start = view.rows[..selected].iter().map(height).sum::<usize>();
+        let end = start + height(&view.rows[selected]);
         let (start, end) = (start.max(offset), end.min(offset + viewport));
         if start < end {
             crate::chrome::selected_row_edge(
@@ -201,6 +217,7 @@ fn scroll_offset(
     selected: Option<usize>,
     viewport: usize,
     total: usize,
+    widths: &ColumnWidths,
 ) -> usize {
     // The foot of the pane is never left empty while there is list to fill it.
     let last = total.saturating_sub(viewport);
@@ -208,9 +225,10 @@ fn scroll_offset(
     let Some(selected) = selected.filter(|_| !view.scrolled_away) else {
         return offset;
     };
-    let lines = |rows: &[InteractionRow<'_>]| rows.iter().map(row_height).sum::<usize>();
+    let height = |row: &InteractionRow<'_>| row_height(row, view.all_workspaces, widths);
+    let lines = |rows: &[InteractionRow<'_>]| rows.iter().map(&height).sum::<usize>();
     let start = lines(&view.rows[..selected]);
-    let end = start + row_height(&view.rows[selected]);
+    let end = start + height(&view.rows[selected]);
     let mut margin = SCROLL_MARGIN;
     let (above, below) = loop {
         let above = lines(&view.rows[selected.saturating_sub(margin)..selected]);
@@ -235,14 +253,73 @@ fn more_lines(arrow: &str, count: usize) -> Line<'static> {
     ))
 }
 
-fn row_height(row: &InteractionRow<'_>) -> usize {
-    match row {
+fn is_expanded(row: &InteractionRow<'_>) -> bool {
+    matches!(
+        row,
         InteractionRow::Interaction {
-            last_message: Some(_),
+            expanded: Some(_),
             ..
-        } => 2,
-        _ => 1,
+        }
+    )
+}
+
+/// How many lines `row` is drawn on. See [`row_item`] for the arguments.
+fn row_height(row: &InteractionRow<'_>, under_workspaces: bool, widths: &ColumnWidths) -> usize {
+    match row {
+        // Only an expanded row can wrap, so only it is laid out to count.
+        InteractionRow::Interaction {
+            expanded: Some(_), ..
+        } => row_item(row, under_workspaces, widths.pane, widths).len(),
+        InteractionRow::Interaction { last_message, .. } => 1 + usize::from(last_message.is_some()),
+        InteractionRow::Workspace(_) => 1,
     }
+}
+
+/// The lines an expanded row has beneath it: the operator's first message
+/// with its own line breaks, word-wrapped to the pane and indented as the
+/// last message line is. Empty for a row that is not expanded, or whose first
+/// message is not known. See [`row_item`] for the arguments.
+fn expanded_lines(
+    row: &InteractionRow<'_>,
+    under_workspaces: bool,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let InteractionRow::Interaction {
+        depth,
+        expanded: Some(Some(message)),
+        ..
+    } = row
+    else {
+        return Vec::new();
+    };
+    let indent = usize::from(under_workspaces) + branch_indent(*depth).chars().count() + 4;
+    let columns = width.saturating_sub(indent).max(1);
+    // Tabs and other controls read as the spaces they stand for, as in the
+    // name on the row itself.
+    let printable = |text: &str| {
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+    };
+    // In full white, as the rest of the list is dimmed around it.
+    let message_style = Style::default().fg(theme::TEXT);
+    let mut lines = Vec::new();
+    for (index, logical) in message.trim_end().split('\n').enumerate() {
+        let marker = if index == 0 { "» " } else { "  " };
+        lines.extend(crate::text::wrap_line(
+            Line::from(Span::styled(
+                format!("{marker}{}", printable(logical)),
+                message_style,
+            )),
+            columns,
+            2,
+        ));
+    }
+    let pad = " ".repeat(indent);
+    for line in &mut lines {
+        line.spans.insert(0, Span::raw(pad.clone()));
+    }
+    lines
 }
 
 /// The initial width of the first column: tree lines, status block and name.
@@ -264,6 +341,8 @@ struct ColumnWidths {
     /// Whether any row is flagged as leaving work uncommitted, so every row
     /// keeps room for the flag and the names start together.
     uncommitted: bool,
+    /// The pane's inner width, which the columns share.
+    pane: usize,
     lead: usize,
     tags: usize,
     branch: usize,
@@ -318,11 +397,39 @@ fn column_widths(view: &InteractionNavigator<'_>, width: usize) -> ColumnWidths 
     );
     ColumnWidths {
         uncommitted: widths.uncommitted,
+        pane: width,
         lead,
         tags,
         branch,
         model,
         labels,
+    }
+}
+
+/// `widths` for an expanded row whose lead — tree lines, status and name — is
+/// `lead` cells wide uncut. The lead keeps its column's width where it fits
+/// there, so the row stays lined up with the others, and grows to the whole
+/// name where it does not. The other columns share what is left, the state
+/// labels first, then the branch, the tags, and the model last.
+fn expanded_widths(widths: &ColumnWidths, lead: usize) -> ColumnWidths {
+    let lead = widths.lead.max(lead);
+    let mut room = widths.pane.saturating_sub(lead);
+    let mut take = |width: usize| {
+        let taken = width.min(room);
+        room -= taken;
+        taken
+    };
+    let labels = take(widths.labels);
+    let branch = take(widths.branch);
+    let tags = take(widths.tags);
+    let model = take(widths.model);
+    ColumnWidths {
+        lead,
+        labels,
+        branch,
+        tags,
+        model,
+        ..*widths
     }
 }
 
@@ -429,6 +536,15 @@ fn row_item(
         model,
         labels,
     } = cells;
+    let expanded = is_expanded(row);
+    // An expanded row keeps its whole name, and the columns after it give
+    // way instead; see [`expanded_widths`].
+    let widths = &if expanded {
+        expanded_widths(widths, spans_width(&main))
+    } else {
+        *widths
+    };
+    let prefix = spans_width(&main[..name_index]);
     // The name ends the lead, so it is what a long lead loses.
     fit_cell(&mut main, 0, widths.lead);
     let start = main.len();
@@ -476,7 +592,14 @@ fn row_item(
     }
     let message_style = adjust(message_style);
     let edge = branch_indent(*depth);
-    let mut lines = vec![Line::from(main)];
+    // A name wider than the whole pane wraps beneath itself rather than
+    // being cut, as only an expanded row's lead can be.
+    let main = Line::from(main);
+    let mut lines = if main.width() > widths.pane {
+        crate::text::wrap_line(main, widths.pane, prefix)
+    } else {
+        vec![main]
+    };
     if let Some(text) = last_message {
         lines.push(Line::from(vec![
             Span::raw(workspace_edge),
@@ -490,6 +613,7 @@ fn row_item(
             ),
         ]));
     }
+    lines.extend(expanded_lines(row, under_workspaces, widths.pane));
     if !*selected {
         for (line_index, line) in lines.iter_mut().enumerate() {
             line.style = faded_style(line.style, UNSELECTED_ROW_FADE);

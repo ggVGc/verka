@@ -176,6 +176,19 @@ pub(crate) fn view(app: &App) -> InteractionNavigator<'_> {
                 .last_message
                 .as_deref()
                 .filter(|_| app.interactions.show_responses),
+            // The one on screen has its history loaded; any other shows what
+            // was remembered from when it last was, if it has been.
+            expanded: app
+                .interactions
+                .is_expanded(&interaction.id, &app.session_id)
+                .then(|| {
+                    if interaction.id == app.session_id {
+                        app.timeline.first_message()
+                    } else {
+                        app.interactions.first_message(&interaction.id)
+                    }
+                    .map(Cow::Borrowed)
+                }),
         });
     }
     InteractionNavigator {

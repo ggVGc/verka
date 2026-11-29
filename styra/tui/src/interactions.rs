@@ -48,12 +48,19 @@ pub struct LiveInteractions {
     /// Shows the line quoting each row's last response. Off by default so
     /// more rows fit in the list.
     pub show_responses: bool,
+    /// Expands the cursor's row to show its full name and first message,
+    /// whichever row the cursor moves to. Off by default.
+    pub expand_selected: bool,
     pub items: Vec<InteractionSummary>,
     pub workspaces: Vec<WorkspaceSummary>,
     /// The one client-side index of operator-facing Session names. Interaction
     /// rows and the current screen both resolve through this map instead of
     /// retaining independent copies that a rename has to keep synchronized.
     names: HashMap<String, Option<String>>,
+    /// The operator's first message to each Interaction this client has had
+    /// on screen, kept when it leaves the screen so an expanded row can show
+    /// it before the cursor settles there and loads it again.
+    first_messages: HashMap<String, String>,
     /// Persisted ancestry, retained when a Session leaves the live roster.
     branch_origins: HashMap<
         String,
@@ -264,6 +271,16 @@ impl LiveInteractions {
     /// response before that Session necessarily appears in the live listing.
     pub fn note_name(&mut self, id: impl Into<String>, name: Option<String>) {
         self.names.insert(id.into(), name);
+    }
+
+    /// Remember `id`'s first message. It never changes once there is one.
+    pub fn note_first_message(&mut self, id: &str, text: String) {
+        self.first_messages.insert(id.to_owned(), text);
+    }
+
+    /// `id`'s first message, if it has been on screen in this client.
+    pub fn first_message(&self, id: &str) -> Option<&str> {
+        self.first_messages.get(id).map(String::as_str)
     }
 
     /// Cache the immutable origin and provider for branch-marker rendering.
@@ -1131,6 +1148,16 @@ impl LiveInteractions {
 
     pub fn toggle_responses(&mut self) {
         self.show_responses = !self.show_responses;
+    }
+
+    pub fn toggle_expand_selected(&mut self) {
+        self.expand_selected = !self.expand_selected;
+    }
+
+    /// Whether `id`'s row is drawn expanded: expansion is on and the cursor
+    /// is on it.
+    pub fn is_expanded(&self, id: &str, current: &str) -> bool {
+        self.expand_selected && self.cursor(current) == id
     }
 
     /// Select the entry to move to after completing or abandoning an interaction.

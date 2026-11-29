@@ -712,6 +712,11 @@ impl App {
         } else {
             Opened::DiffPane
         };
+        // Remembered for the navigator to show once this screen is gone.
+        if let Some(text) = self.timeline.first_message() {
+            self.interactions
+                .note_first_message(&self.session_id, text.to_owned());
+        }
         OperatorState {
             opened,
             interactions: std::mem::take(&mut self.interactions),
@@ -737,6 +742,11 @@ impl App {
         let mut interactions = state.interactions;
         interactions.adopt_names_from(&self.interactions);
         self.interactions = interactions;
+        // Refreshed from the history just fetched, whatever was remembered.
+        if let Some(text) = self.timeline.first_message() {
+            self.interactions
+                .note_first_message(&self.session_id, text.to_owned());
+        }
         self.integration_drafts = state.integration_drafts;
         self.timeline.all_events = state.all_events;
         self.preview.adopt(state.preview);

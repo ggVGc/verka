@@ -68,6 +68,31 @@ fn folding_a_row_does_not_make_it_a_new_version() {
     assert_eq!(list.entries[0].version(), before);
 }
 
+/// The first message is the Session's own: one copied in before a
+/// `branched from` marker is the source's, and a later one is not first.
+#[test]
+fn the_first_message_is_the_sessions_own() {
+    let user = |text: &str| AgentEvent::UserMessage { text: text.into() };
+    let from = AgentEvent::Branched {
+        direction: BranchDirection::From,
+        session: "source".into(),
+        name: None,
+    };
+    assert_eq!(timeline(vec![message("hello")]).first_message(), None);
+    assert_eq!(
+        timeline(vec![user("first"), message("ok"), user("second")]).first_message(),
+        Some("first")
+    );
+    assert_eq!(
+        timeline(vec![user("inherited"), from.clone()]).first_message(),
+        None
+    );
+    assert_eq!(
+        timeline(vec![user("inherited"), from, user("own"), user("later")]).first_message(),
+        Some("own")
+    );
+}
+
 /// A branch of a branch carries its source's markers in the history it
 /// copied; only the last one says where this Session's own work begins.
 #[test]

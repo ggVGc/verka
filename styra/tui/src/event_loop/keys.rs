@@ -789,6 +789,7 @@ fn navigator_cursor_key(app: &mut App, key: KeyEvent) -> bool {
         // Only how the rows are drawn changes, so the cursor's pending move
         // need not be loaded first.
         k if keys::INTERACTIONS_RESPONSES.matches(k) => interactions.toggle_responses(),
+        k if keys::INTERACTIONS_EXPAND.matches(k) => interactions.toggle_expand_selected(),
         k if keys::INTERACTIONS_NEXT_WORKSPACE.matches(k) => {
             interactions.cursor_next_workspace(&session_id, workspace_id)
         }

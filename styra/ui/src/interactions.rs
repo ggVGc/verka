@@ -118,6 +118,9 @@ pub enum InteractionRow<'a> {
         completion: CompletionState,
         tags: &'a [String],
         last_message: Option<&'a str>,
+        /// Set while the row is expanded: its full name and the operator's
+        /// first message — when known — are drawn whole beneath it.
+        expanded: Option<Option<Cow<'a, str>>>,
     },
 }
 

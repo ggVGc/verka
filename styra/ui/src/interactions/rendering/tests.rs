@@ -1,6 +1,18 @@
 use super::*;
 use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
 
+/// Column widths for scrolling an 80-cell pane none of whose rows are
+/// expanded, where only the pane's width matters.
+const PANE_80: ColumnWidths = ColumnWidths {
+    uncommitted: false,
+    pane: 80,
+    lead: 0,
+    tags: 0,
+    branch: 0,
+    model: 0,
+    labels: 0,
+};
+
 fn rendered(view: &InteractionNavigator<'_>) -> String {
     rendered_at(view, 80)
 }
@@ -69,6 +81,7 @@ fn row(
         completion: CompletionState::Active,
         tags: &[],
         last_message,
+        expanded: None,
     }
 }
 
@@ -319,6 +332,7 @@ fn renders_grouping_activity_and_continuation_rows() {
                 completion: CompletionState::Active,
                 tags: &tags,
                 last_message: Some("The checks are green."),
+                expanded: None,
             },
         ],
     };
@@ -330,6 +344,102 @@ fn renders_grouping_activity_and_continuation_rows() {
     );
     assert!(screen.contains("  NEWLY IDLE"), "{screen}");
     assert!(screen.contains("The checks are green."), "{screen}");
+}
+
+fn expanded(name: &'static str, first_message: Option<&'static str>) -> InteractionRow<'static> {
+    let mut row = placed(name, 0, None);
+    let InteractionRow::Interaction {
+        selected, expanded, ..
+    } = &mut row
+    else {
+        unreachable!()
+    };
+    *selected = true;
+    *expanded = Some(first_message.map(Cow::Borrowed));
+    row
+}
+
+fn navigator(rows: Vec<InteractionRow<'static>>) -> InteractionNavigator<'static> {
+    InteractionNavigator {
+        scope: "Payments".into(),
+        all_workspaces: false,
+        completion_filter: "completed hidden".into(),
+        time_filter: "time: disabled",
+        tag_filter: &[],
+        filter: None,
+        typing_filter: false,
+        requested_offset: Some(0),
+        scrolled_away: false,
+        rows,
+    }
+}
+
+#[test]
+fn an_expanded_row_shows_its_whole_name_and_cuts_the_other_columns_instead() {
+    let name = "rework the payment retry loop so declined cards stop retrying";
+    let view = navigator(vec![
+        expanded(name, Some("Cards keep retrying.\nPlease stop that.")),
+        placed("other", 0, None),
+    ]);
+    let lines = lines(&view);
+    // The row itself carries the whole name, and the branch still has room
+    // beside it; the model, last to be given any, is cut.
+    assert!(lines[1].contains(name), "{lines:#?}");
+    assert!(lines[1].contains("feature"), "{lines:#?}");
+    assert!(!lines[1].contains("sonnet"), "{lines:#?}");
+    // It is not repeated beneath, where only the first message goes.
+    assert_eq!(lines.join("").matches("declined cards").count(), 1);
+    assert!(lines[2].contains("» Cards keep retrying."), "{lines:#?}");
+    assert!(lines[3].contains("  Please stop that."), "{lines:#?}");
+    // The row below is pushed down past the expanded lines, not drawn over.
+    assert!(lines[4].contains("other"), "{lines:#?}");
+}
+
+#[test]
+fn an_expanded_row_draws_its_first_message_white_and_dims_the_rest() {
+    let fg_at = |view: &InteractionNavigator<'_>, text: &str| {
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal
+            .draw(|frame| {
+                render(frame, view, frame.area());
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let row = (0..buffer.area.height)
+            .find(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, *y)].symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap();
+        let x = (0..buffer.area.width)
+            .find(|x| buffer[(*x, row)].symbol() == &text[..1])
+            .unwrap();
+        buffer[(x, row)].fg
+    };
+    let collapsed = navigator(vec![placed("current", 0, None), placed("other", 0, None)]);
+    let view = navigator(vec![
+        expanded("current", Some("Cards keep retrying.")),
+        placed("other", 0, None),
+    ]);
+    assert_eq!(fg_at(&view, "Cards"), theme::TEXT);
+    assert_ne!(fg_at(&view, "other"), fg_at(&collapsed, "other"));
+}
+
+#[test]
+fn an_expanded_name_wider_than_the_pane_wraps_beneath_itself() {
+    let name =
+        "rework the payment retry loop so that declined cards are not retried forever and ever";
+    let view = navigator(vec![expanded(name, None), placed("other", 0, None)]);
+    let lines = lines(&view);
+    let text = squeezed(&lines[1..3].join(" "));
+    assert!(text.contains("declined cards are not"), "{lines:#?}");
+    assert!(text.contains("forever and ever"), "{lines:#?}");
+    assert!(!lines.join("").contains('…'), "{lines:#?}");
+    // Continuation lines hang under the name, past the status block.
+    assert!(lines[2].starts_with("┃    "), "{lines:#?}");
+    assert!(lines[3].contains("other"), "{lines:#?}");
 }
 
 #[test]
@@ -368,6 +478,7 @@ fn placed(
         completion: CompletionState::Active,
         tags: &[],
         last_message: None,
+        expanded: None,
     }
 }
 
@@ -858,6 +969,7 @@ fn many_rows(selected: usize) -> InteractionNavigator<'static> {
                 completion: CompletionState::Active,
                 tags: &[],
                 last_message: Some("done"),
+                expanded: None,
             })
             .collect(),
     }
@@ -901,14 +1013,14 @@ fn the_list_scrolls_to_keep_the_cursor_in_view() {
 fn a_fresh_list_starts_at_the_top_with_the_current_interaction_selected() {
     let mut view = many_rows(4);
     view.requested_offset = None;
-    assert_eq!(scroll_offset(&view, Some(4), 14, 16), 0);
+    assert_eq!(scroll_offset(&view, Some(4), 14, 16, &PANE_80), 0);
     // A saved offset still wins when the selection fits within its margins.
     view.requested_offset = Some(2);
-    assert_eq!(scroll_offset(&view, Some(4), 14, 16), 2);
+    assert_eq!(scroll_offset(&view, Some(4), 14, 16, &PANE_80), 2);
     // An older current interaction must remain visible on the first draw.
     view = many_rows(7);
     view.requested_offset = None;
-    assert_eq!(scroll_offset(&view, Some(7), 10, 16), 6);
+    assert_eq!(scroll_offset(&view, Some(7), 10, 16, &PANE_80), 6);
 }
 
 #[test]
@@ -925,9 +1037,9 @@ fn an_unselected_list_keeps_its_place() {
 fn an_unselected_list_that_fits_starts_at_the_top() {
     let mut view = many_rows(usize::MAX);
     view.rows.truncate(2);
-    assert_eq!(scroll_offset(&view, None, 10, 4), 0);
+    assert_eq!(scroll_offset(&view, None, 10, 4, &PANE_80), 0);
     view.rows.clear();
-    assert_eq!(scroll_offset(&view, None, 10, 0), 0);
+    assert_eq!(scroll_offset(&view, None, 10, 0, &PANE_80), 0);
 }
 
 #[test]
@@ -935,10 +1047,10 @@ fn a_view_scrolled_away_leaves_the_cursor_behind() {
     let mut view = many_rows(0);
     view.scrolled_away = true;
     view.requested_offset = Some(6);
-    assert_eq!(scroll_offset(&view, Some(0), 10, 16), 6);
+    assert_eq!(scroll_offset(&view, Some(0), 10, 16, &PANE_80), 6);
     // It still cannot scroll past the foot of the list.
     view.requested_offset = Some(100);
-    assert_eq!(scroll_offset(&view, Some(0), 10, 16), 6);
+    assert_eq!(scroll_offset(&view, Some(0), 10, 16, &PANE_80), 6);
 }
 
 /// The line [`render`] draws [`many_rows`] from, in a pane ten lines tall

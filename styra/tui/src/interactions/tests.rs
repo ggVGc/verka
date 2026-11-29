@@ -284,6 +284,28 @@ fn a_snapshot_seeds_another_listing_with_its_names() {
 }
 
 #[test]
+fn expansion_follows_the_cursor_until_turned_off() {
+    let mut live = LiveInteractions::default();
+    live.open(
+        vec![
+            interaction("a", InteractionActivity::Pending),
+            interaction("b", InteractionActivity::Pending),
+        ],
+        vec![],
+    );
+    assert!(!live.is_expanded("a", "a"));
+    live.toggle_expand_selected();
+    assert!(live.is_expanded("a", "a"));
+    live.cursor_next("a", None);
+    assert!(!live.is_expanded("a", "a"));
+    assert!(live.is_expanded("b", "a"));
+    live.cursor_previous("a", None);
+    assert!(live.is_expanded("a", "a"));
+    live.toggle_expand_selected();
+    assert!(!live.is_expanded("a", "a"));
+}
+
+#[test]
 fn completed_interactions_are_hidden_until_toggled() {
     let mut abandoned = interaction("abandoned", InteractionActivity::Stopped);
     abandoned.completed = CompletionState::Abandoned;

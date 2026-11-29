@@ -174,8 +174,11 @@ interaction's tags, `C` / `Z` marks it completed / abandoned and stops it (also
 available directly in the event view), and `c` shows or hides those rows
 again. `s` hides or shows every stopped interaction, completed ones included,
 leaving only those still taking messages; the list's title says
-`stopped hidden` while it is on. `m` shows or hides the line under each row
-quoting its last response; these lines are hidden by default.
+`stopped hidden` while it is on. `u` shows or hides the line under each row
+quoting its last response; these lines are hidden by default. `m` turns on
+expansion of the selected row, which then follows the cursor as it moves: the
+row's name is shown whole, with the columns after it cut short instead, and
+the first message sent to it is wrapped beneath it. `m` again turns it off.
 `t` cycles the time filter through past day, past 3 days, past week, and disabled
 (the default). The rolling window uses the latest user message, falling back to
 creation time before any message is sent. Branched interactions are filtered

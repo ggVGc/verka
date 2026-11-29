@@ -218,6 +218,10 @@ pub struct Timeline {
     ///
     /// Kept as entries are pushed, since every visibility test consults it.
     branch_point: Option<usize>,
+    /// The index of the Session's own first operator message: the first
+    /// after [`Self::branch_point`]. Kept as entries are pushed, so the
+    /// navigator can show it without searching the history every frame.
+    first_message: Option<usize>,
 }
 
 impl Default for Timeline {
@@ -237,6 +241,7 @@ impl Default for Timeline {
             rendered_selection_row: None,
             selection_overflow: None,
             branch_point: None,
+            first_message: None,
         }
     }
 }
@@ -324,6 +329,11 @@ impl Timeline {
             }
         ) {
             self.branch_point = Some(self.entries.len());
+            // Whatever came before the marker was inherited.
+            self.first_message = None;
+        }
+        if matches!(event, AgentEvent::UserMessage { .. }) && self.first_message.is_none() {
+            self.first_message = Some(self.entries.len());
         }
         self.entries.push(Entry {
             id: EventId::mint(),
@@ -339,6 +349,15 @@ impl Timeline {
 
     pub(crate) fn event_is_visible(&self, event: &AgentEvent) -> bool {
         (self.show_minor || !event.is_minor()) && (self.all_events || event.is_conversation())
+    }
+
+    /// The Session's own first operator message — for a branch, its first
+    /// after the branch point, not one it inherited.
+    pub fn first_message(&self) -> Option<&str> {
+        match self.entries.get(self.first_message?)?.event() {
+            AgentEvent::UserMessage { text } => Some(text),
+            _ => None,
+        }
     }
 
     /// Whether an entry is shown in the list under the current filters.
