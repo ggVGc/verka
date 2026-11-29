@@ -968,6 +968,9 @@ pub(crate) fn status_marker(status: InteractionStatus) -> (&'static str, ratatui
         // Not `#`, which starts the row's tags. In the hue of how it stopped,
         // as its reason is, so the reason reads from the left edge too.
         InteractionStatus::Stopped(StopTone::Integrated) => ("✓", theme::STOP_INTEGRATED),
+        InteractionStatus::Stopped(StopTone::Completed) => ("✓", theme::STOP_COMPLETED),
+        // Not Error's `✗`, so a branch given up on reads apart from a failure.
+        InteractionStatus::Stopped(StopTone::Abandoned) => ("✕", theme::STOP_ABANDONED),
         InteractionStatus::Stopped(tone) => ("■", tone.color()),
         // Not `!`, which marks work left uncommitted on the same row.
         InteractionStatus::Error => ("✗", theme::ERROR),
