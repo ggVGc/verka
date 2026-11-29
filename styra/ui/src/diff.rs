@@ -118,7 +118,12 @@ fn diff_body_lines_fading(
             if is_whole_file_marker(line) {
                 whole = true;
             }
-            if let Some(named) = line.strip_prefix("+++ ") {
+            // A removed file's new side is `/dev/null`, which names no
+            // language; the old side's stands.
+            if let Some(named) = line
+                .strip_prefix("+++ ")
+                .filter(|named| *named != "/dev/null")
+            {
                 let named = named.strip_prefix("b/").unwrap_or(named);
                 language = language_of(named).or(language);
             }
@@ -260,8 +265,8 @@ fn hunk_separator(line: &str) -> Line<'static> {
 }
 
 /// Render the collected run of code lines and empty it, noting the rows of
-/// changes in `changed`. The code of a file changed `whole` is plain, only
-/// its signs colored.
+/// changes in `changed`. The rows of a file changed `whole` go unbanded,
+/// its code highlighted as context would be, only its signs colored.
 fn flush(
     lines: &mut Vec<Line<'static>>,
     changed: &mut Vec<usize>,
@@ -287,7 +292,6 @@ fn flush(
         .map(|(line, _)| line.get(1..).unwrap_or_default().replace('\t', "    "))
         .collect();
     let highlighted = language
-        .filter(|_| !whole)
         .and_then(|language| syntax_highlighted_code_lines(&code.join("\n"), Some(language), ""))
         // The highlighter renders one line per line of code; anything else
         // cannot be matched back up with the signs.
@@ -305,7 +309,8 @@ fn flush(
                 if is_change(line) {
                     changed.push(lines.len());
                 }
-                lines.push(tinted(Line::from(spans), line));
+                let row = Line::from(spans);
+                lines.push(if whole { row } else { tinted(row, line) });
             }
         }
         None => {

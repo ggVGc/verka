@@ -96,10 +96,10 @@ fn changed_rows_have_a_background_hint_and_context_does_not() {
 }
 
 /// A file added or removed whole is all one kind of change, so its rows go
-/// unbanded and its code plain, still at full brightness, only the signs
-/// colored; a modified file beside it keeps its bands and highlighting.
+/// unbanded, still at full brightness and syntax highlighted, only the signs
+/// colored; a modified file beside it keeps its bands.
 #[test]
-fn whole_file_changes_are_plain_but_for_their_signs() {
+fn whole_file_changes_are_unbanded_but_highlighted() {
     let text = "diff --git a/new.rs b/new.rs\n\
                 new file mode 100644\n\
                 --- /dev/null\n\
@@ -136,11 +136,14 @@ fn whole_file_changes_are_plain_but_for_their_signs() {
             line.spans.iter().all(|span| span.style.bg.is_none()),
             "{code}"
         );
-        // Line number, sign, and the code in one plain span.
-        assert_eq!(line.spans.len(), 3, "{code}: {:?}", line.spans);
         assert_eq!(line.spans[1].style.fg, Some(sign), "{code}");
-        assert_eq!(line.spans[2].style.fg, Some(theme::TEXT), "{code}");
+        assert!(line.spans.len() > 3, "{code} highlighted: {:?}", line.spans);
     }
+    // Removed code is not darkened when the whole file goes.
+    assert_eq!(
+        row("-fn old() {}").spans[2..],
+        row("+fn new() {}").spans[2..]
+    );
     assert!(row("+fn b() {}").spans.len() > 3, "highlighted");
     assert_eq!(
         row("-fn a() {}").style.bg,
