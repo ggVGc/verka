@@ -266,7 +266,7 @@ fn hunk_separator(line: &str) -> Line<'static> {
 
 /// Render the collected run of code lines and empty it, noting the rows of
 /// changes in `changed`. The rows of a file changed `whole` go unbanded,
-/// its code highlighted as context would be, only its signs colored.
+/// its code highlighted as context would be, only its gutters hinted.
 fn flush(
     lines: &mut Vec<Line<'static>>,
     changed: &mut Vec<usize>,
@@ -287,6 +287,8 @@ fn flush(
             Span::styled(text, Style::default().fg(theme::INACTIVE))
         })
     };
+    // The line number, if any, and the sign.
+    let gutter = usize::from(width > 0) + 1;
     let code: Vec<String> = hunk
         .iter()
         .map(|(line, _)| line.get(1..).unwrap_or_default().replace('\t', "    "))
@@ -310,7 +312,11 @@ fn flush(
                     changed.push(lines.len());
                 }
                 let row = Line::from(spans);
-                lines.push(if whole { row } else { tinted(row, line) });
+                lines.push(if whole {
+                    gutter_tinted(row, line, gutter)
+                } else {
+                    tinted(row, line)
+                });
             }
         }
         None => {
@@ -328,7 +334,11 @@ fn flush(
                     changed.push(lines.len());
                 }
                 let row = Line::from(spans);
-                lines.push(if whole { row } else { tinted(row, line) });
+                lines.push(if whole {
+                    gutter_tinted(row, line, gutter)
+                } else {
+                    tinted(row, line)
+                });
             }
         }
     }
@@ -368,21 +378,44 @@ fn tinted(row: Line<'static>, line: &str) -> Line<'static> {
     Line::from(spans).style(Style::default().bg(background))
 }
 
+/// A row of a file added or removed whole, with the background hint on its
+/// first `gutter` spans, the line number and sign, only; its code is left as
+/// context would be.
+fn gutter_tinted(mut row: Line<'static>, line: &str, gutter: usize) -> Line<'static> {
+    let background = match line.chars().next() {
+        Some('+') => theme::DIFF_ADDED_BACKGROUND,
+        Some('-') => theme::DIFF_REMOVED_BACKGROUND,
+        _ => return row,
+    };
+    for span in row.spans.iter_mut().take(gutter) {
+        span.style = span.style.bg(background);
+    }
+    row
+}
+
 /// Pad each changed diff row out to `width`, so its background hint is a band
 /// across the panel rather than stopping where the code does — `Paragraph`
 /// colors only the cells it writes. For rows already wrapped to `width`.
 pub fn fill_changed_rows(lines: &mut [Line<'static>], width: usize) {
     for line in lines {
+        // The code at the row's end tells: a whole file's rows are hinted in
+        // their gutters only, and emphasized words sit on the band.
         let Some(background) = line
             .style
             .bg
             .or_else(|| {
                 line.spans
                     .iter()
-                    .filter_map(|span| span.style.bg)
+                    .rev()
+                    .map(|span| span.style.bg)
                     .find(|bg| {
-                        [theme::DIFF_ADDED_BACKGROUND, theme::DIFF_REMOVED_BACKGROUND].contains(bg)
+                        ![
+                            Some(theme::DIFF_WORD_ADDED_BACKGROUND),
+                            Some(theme::DIFF_WORD_REMOVED_BACKGROUND),
+                        ]
+                        .contains(bg)
                     })
+                    .flatten()
             })
             .filter(|bg| {
                 [theme::DIFF_ADDED_BACKGROUND, theme::DIFF_REMOVED_BACKGROUND].contains(bg)

@@ -96,8 +96,8 @@ fn changed_rows_have_a_background_hint_and_context_does_not() {
 }
 
 /// A file added or removed whole is all one kind of change, so its rows go
-/// unbanded, still at full brightness and syntax highlighted, only the signs
-/// colored; a modified file beside it keeps its bands.
+/// unbanded, still at full brightness and syntax highlighted, only the line
+/// numbers and signs hinted; a modified file beside it keeps its bands.
 #[test]
 fn whole_file_changes_are_unbanded_but_highlighted() {
     let text = "diff --git a/new.rs b/new.rs\n\
@@ -126,24 +126,34 @@ fn whole_file_changes_are_unbanded_but_highlighted() {
             .unwrap()
     };
 
-    for (code, sign) in [
-        ("+fn new() {}", theme::SUCCESS),
-        ("-fn old() {}", theme::ERROR),
+    for (code, sign, background) in [
+        ("+fn new() {}", theme::SUCCESS, theme::DIFF_ADDED_BACKGROUND),
+        ("-fn old() {}", theme::ERROR, theme::DIFF_REMOVED_BACKGROUND),
     ] {
         let line = row(code);
         assert_eq!(line.style.bg, None, "{code}");
         assert!(
-            line.spans.iter().all(|span| span.style.bg.is_none()),
+            line.spans[..2]
+                .iter()
+                .all(|span| span.style.bg == Some(background)),
+            "{code}: {:?}",
+            line.spans
+        );
+        assert!(
+            line.spans[2..].iter().all(|span| span.style.bg.is_none()),
             "{code}"
         );
+        // Not stretched into a band across the panel.
+        let mut filled = vec![line.clone()];
+        fill_changed_rows(&mut filled, 80);
+        assert_eq!(filled[0], *line, "{code}");
         assert_eq!(line.spans[1].style.fg, Some(sign), "{code}");
         assert!(line.spans.len() > 3, "{code} highlighted: {:?}", line.spans);
     }
     // Removed code is not darkened when the whole file goes.
-    assert_eq!(
-        row("-fn old() {}").spans[2..],
-        row("+fn new() {}").spans[2..]
-    );
+    let styles =
+        |code: &str| -> Vec<Style> { row(code).spans[2..].iter().map(|span| span.style).collect() };
+    assert_eq!(styles("-fn old() {}"), styles("+fn new() {}"));
     assert!(row("+fn b() {}").spans.len() > 3, "highlighted");
     assert_eq!(
         row("-fn a() {}").style.bg,
