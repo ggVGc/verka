@@ -101,6 +101,8 @@ bindings! { EVENTS = "Events and previews";
     EVENTS_RUN: [Key::ch('r')] => Action::EventsRun;
     EVENTS_TEST: [Key::ch('R')] => Action::EventsTest;
     EVENTS_PARENT: [Key::ctrl('p')] => Action::EventsParent;
+    EVENTS_NEXT_TURN: [Key::ch(']')] => Action::EventsNextTurn;
+    EVENTS_PREV_TURN: [Key::ch('[')] => Action::EventsPrevTurn;
 }
 
 bindings! { READING = "Raw, messages, log, quota, processes, and transcript";
@@ -123,8 +125,6 @@ bindings! { READING = "Raw, messages, log, quota, processes, and transcript";
 bindings! { CHECKOUT_DIFF = "Diff";
     DIFF_BRANCH: [Key::ch('b')] => Action::DiffBranch;
     DIFF_TURN: [Key::ch('u')] => Action::DiffTurn;
-    DIFF_NEXT_TURN: [Key::ch(']')] ("turn diff") => Action::DiffNextTurn;
-    DIFF_PREV_TURN: [Key::ch('[')] ("turn diff") => Action::DiffPrevTurn;
     DIFF_TURN_HIGHLIGHT: [Key::ch('H')] => Action::DiffTurnHighlight;
     DIFF_FILES_BELOW: [Key::ctrl('f')] => Action::DiffFilesBelow;
     DIFF_MAXIMIZE: [Key::ch('D')] => Action::DiffMaximize;
@@ -647,11 +647,15 @@ impl Window {
     /// sections.
     pub(crate) fn reference(self) -> Vec<ReferenceRow> {
         // The diff owns the keyboard: nothing outside its own keys, and the
-        // one Styra adds to them, acts.
+        // ones Styra adds to them, acts.
         if self == Self::CheckoutDiff {
             return std::iter::once(ReferenceRow::Section("Checkout diff"))
                 .chain(styra_diff::keys::BINDINGS.iter().map(ReferenceRow::Diff))
                 .chain(CHECKOUT_DIFF.iter().skip(1).copied())
+                .chain([
+                    ReferenceRow::Binding(&EVENTS_PREV_TURN),
+                    ReferenceRow::Binding(&EVENTS_NEXT_TURN),
+                ])
                 .collect();
         }
         let mut rows = Vec::new();

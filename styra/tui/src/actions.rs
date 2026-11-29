@@ -28,8 +28,8 @@ pub(crate) enum Action {
     EventsParent,
     GlobalDiff,
     DiffTurn,
-    DiffNextTurn,
-    DiffPrevTurn,
+    EventsNextTurn,
+    EventsPrevTurn,
     DiffTurnHighlight,
     DiffFilesBelow,
     DiffMaximize,
@@ -350,8 +350,8 @@ impl Action {
                 "choose and save the interaction’s comparison branch (any local branch before it starts)"
             }
             Self::DiffTurnHighlight => "toggle highlighting the selected turn in the full diff",
-            Self::DiffNextTurn => "show the next turn’s diff",
-            Self::DiffPrevTurn => "show the previous turn’s diff",
+            Self::EventsNextTurn => "go to the next turn (the turn diff follows)",
+            Self::EventsPrevTurn => "go to the previous turn (the turn diff follows)",
             Self::DiffTurn => "switch between the checkout's diff and the selected turn's",
             Self::DiffMaximize => {
                 "the diff over the whole view, hiding the interaction log, and back"

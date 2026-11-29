@@ -125,7 +125,8 @@ pub fn handle_integration_prompt_key(app: &mut App, key: KeyEvent) {
 /// `styra-diff` answers every key, the same way its own program does, and
 /// `i` starts a message about the file and line the diff is on and `q` quits
 /// Styra unless the diff's filter is being typed.
-/// `u` switches between the checkout's diff and the selected turn's, `D` lets
+/// `u` switches between the checkout's diff and the selected turn's, `[`/`]`
+/// move to the previous/next turn, `D` lets
 /// the diff take the whole view and back, and Tab hands navigation to the
 /// interaction while the log is shown. Other global bindings and the other
 /// views' keys do not act from it.
@@ -173,11 +174,8 @@ pub fn handle_diff_key(app: &mut App, key: KeyEvent) {
         app.sync_turn_diff();
         return;
     }
-    if app.turn_diff_shown()
-        && !typing_filter
-        && (DIFF_NEXT_TURN.matches(key) || DIFF_PREV_TURN.matches(key))
-    {
-        app.select_diff_turn(DIFF_NEXT_TURN.matches(key));
+    if !typing_filter && (EVENTS_NEXT_TURN.matches(key) || EVENTS_PREV_TURN.matches(key)) {
+        app.select_diff_turn(EVENTS_NEXT_TURN.matches(key));
         return;
     }
     if GLOBAL_QUIT.matches(key) && !typing_filter {
@@ -668,6 +666,9 @@ pub fn handle_list_key(
             k if EVENTS_RUN.matches(k) => app.ask(Request::ProjectAction(ProjectAction::Run)),
             k if EVENTS_TEST.matches(k) => app.ask(Request::ProjectAction(ProjectAction::Test)),
             k if EVENTS_PARENT.matches(k) => session::open_parent(app),
+            // The turn diff follows the selection, when it is shown.
+            k if EVENTS_NEXT_TURN.matches(k) => app.select_diff_turn(true),
+            k if EVENTS_PREV_TURN.matches(k) => app.select_diff_turn(false),
             k if EVENTS_LINKS.matches(k) => app.highlight_first_link(),
             k if EVENTS_SEARCH.matches(k) => app.search.open(),
             // A search that stands after the prompt has closed is cleared

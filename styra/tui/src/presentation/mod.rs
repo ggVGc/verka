@@ -165,7 +165,7 @@ fn shown_diff(app: &App) -> Option<styra_diff::CheckoutDiffView<'_>> {
     };
     view.host_shortcuts = &[
         ("u", "toggle selected turn / full checkout diff"),
-        ("[ / ] (turn diff)", "previous / next turn"),
+        ("[ / ]", "previous / next turn"),
         (
             "H",
             "toggle highlighting the selected turn in the full diff",

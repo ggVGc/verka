@@ -1663,21 +1663,31 @@ fn turn_diff_commands_move_between_operator_turns() {
         });
     }
     app.select_first();
-    app.checkout_diff = Some(styra_diff::CheckoutDiff::read(diffable_target()));
-    app.diff_preview = true;
-    // The diff's own keys are styra-diff's; moving between turns is Styra's.
     let press = |app: &mut App, code| press_list_key(app, &root, KeyEvent::from(code));
     let run = |app: &mut App, command: &Binding| run_list_action(app, &root, command);
 
-    run(&mut app, &DIFF_NEXT_TURN);
-    assert_eq!(app.selected_turn(), Some(1), "full diff keeps its keys");
+    // The turn commands move from the interaction log with no diff open.
+    run(&mut app, &EVENTS_NEXT_TURN);
+    assert_eq!(app.selected_turn(), Some(2));
+    run(&mut app, &EVENTS_PREV_TURN);
+    assert_eq!(app.selected_turn(), Some(1));
+
+    app.checkout_diff = Some(styra_diff::CheckoutDiff::read(diffable_target()));
+    app.diff_preview = true;
+    // The diff's own keys are styra-diff's; moving between turns is Styra's,
+    // from the full diff as from the turn diff.
+    run(&mut app, &EVENTS_NEXT_TURN);
+    assert_eq!(app.selected_turn(), Some(2));
+    assert!(!app.turn_diff_shown(), "the full diff stays shown");
+    run(&mut app, &EVENTS_PREV_TURN);
+    assert_eq!(app.selected_turn(), Some(1));
     run(&mut app, &DIFF_TURN);
     for (command, expected) in [
-        (DIFF_PREV_TURN, 1),
-        (DIFF_NEXT_TURN, 2),
-        (DIFF_NEXT_TURN, 3),
-        (DIFF_NEXT_TURN, 3),
-        (DIFF_PREV_TURN, 2),
+        (EVENTS_PREV_TURN, 1),
+        (EVENTS_NEXT_TURN, 2),
+        (EVENTS_NEXT_TURN, 3),
+        (EVENTS_NEXT_TURN, 3),
+        (EVENTS_PREV_TURN, 2),
     ] {
         run(&mut app, &command);
         assert_eq!(app.selected_turn(), Some(expected));
@@ -1697,20 +1707,20 @@ fn turn_diff_commands_move_between_operator_turns() {
     // From work inside a turn, previous skips to the previous operator message.
     app.timeline.selected += 1;
     assert_eq!(app.selected_turn(), Some(2));
-    run(&mut app, &DIFF_PREV_TURN);
+    run(&mut app, &EVENTS_PREV_TURN);
     assert_eq!(app.selected_turn(), Some(1));
 
     // The file filter keeps the turn commands' keys while typing.
     press(&mut app, KeyCode::Char('l'));
     press(&mut app, KeyCode::Char('/'));
     assert!(app.shown_diff().unwrap().typing());
-    run(&mut app, &DIFF_NEXT_TURN);
+    run(&mut app, &EVENTS_NEXT_TURN);
     assert_eq!(app.selected_turn(), Some(1));
     press(&mut app, KeyCode::Esc);
 
-    run(&mut app, &DIFF_NEXT_TURN);
+    run(&mut app, &EVENTS_NEXT_TURN);
     assert_eq!(app.selected_turn(), Some(2));
-    run(&mut app, &DIFF_PREV_TURN);
+    run(&mut app, &EVENTS_PREV_TURN);
     assert_eq!(app.selected_turn(), Some(1));
 }
 
