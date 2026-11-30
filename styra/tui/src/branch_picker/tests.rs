@@ -99,45 +99,29 @@ fn retargeting_lists_previous_branches_first_and_leaves_out_the_current() {
 }
 
 #[test]
-fn branches_are_listed_newest_commit_first() {
-    let root = std::env::temp_dir().join(format!("styra-base-branch-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let git = |args: &[&str], date: &str| {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env("GIT_COMMITTER_DATE", date)
-            .env("GIT_AUTHOR_DATE", date)
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    git(&["init", "-q", "-b", "main"], "2026-01-01T00:00:00");
-    git(
-        &["commit", "-q", "--allow-empty", "-m", "a"],
-        "2026-01-01T00:00:00",
-    );
-    git(&["switch", "-q", "-c", "newer"], "2026-01-01T00:00:00");
-    git(
-        &["commit", "-q", "--allow-empty", "-m", "b"],
-        "2026-03-01T00:00:00",
-    );
-    git(
-        &["switch", "-q", "-c", "middle", "main"],
-        "2026-01-01T00:00:00",
-    );
-    git(
-        &["commit", "-q", "--allow-empty", "-m", "c"],
-        "2026-02-01T00:00:00",
-    );
-
+fn comparing_a_new_interaction_lists_the_workspace_branch_first_below_head() {
+    let branches = vec!["topic".to_owned(), "main".to_owned(), "old".to_owned()];
+    let mut picker = BranchPicker::compare(String::new(), Some("main"), branches);
     assert_eq!(
-        local_branches(&root).unwrap(),
-        vec!["newer", "middle", "main"]
+        picker.rows,
+        vec!["HEAD (uncommitted changes only)", "main", "topic", "old"]
     );
-    assert!(local_branches(&root.join("no-such-directory")).is_err());
-    std::fs::remove_dir_all(&root).ok();
+    press(&mut picker, KeyCode::Down);
+    assert!(matches!(
+        press(&mut picker, KeyCode::Enter),
+        BranchChoice::Compare { id, branch: Some(branch) } if id.is_empty() && branch == "main"
+    ));
+}
+
+#[test]
+fn comparing_an_interaction_offers_its_automatic_baseline_first() {
+    let mut picker = BranchPicker::compare("styra-7".into(), None, vec!["main".into()]);
+    assert_eq!(
+        picker.rows,
+        vec!["Automatic (integration target or first snapshot)", "main"]
+    );
+    assert!(matches!(
+        press(&mut picker, KeyCode::Enter),
+        BranchChoice::Compare { id, branch: None } if id == "styra-7"
+    ));
 }

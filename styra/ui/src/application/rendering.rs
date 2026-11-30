@@ -173,9 +173,6 @@ pub fn render(frame: &mut Frame, view: &ApplicationView<'_>) -> RenderFeedback {
     if let Some(tags) = view.overlays.tags {
         overlays::render_tags(frame, tags);
     }
-    if let Some(picker) = &view.overlays.diff_branches {
-        overlays::render_centered_fuzzy_list(frame, picker, frame.area());
-    }
     if let Some(picker) = &view.overlays.branches {
         overlays::render_centered_fuzzy_list(frame, picker, frame.area());
     }

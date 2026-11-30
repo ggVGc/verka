@@ -241,7 +241,7 @@ pub fn branches(directory: &Path) -> Result<Vec<String>, String> {
 
 /// The branch checked out in the repository `directory` is in. `None` for a
 /// detached head, or when `directory` is not in a repository at all.
-fn branch(directory: &Path) -> Option<String> {
+pub fn branch(directory: &Path) -> Option<String> {
     git(directory, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()
 }
 

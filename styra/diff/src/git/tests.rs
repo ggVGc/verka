@@ -306,3 +306,43 @@ fn the_names_at_a_commit_are_its_branches_and_tags() {
     assert!(names_at(&root, &dirty_tree).is_empty());
     assert!(names_at(&root, "not-a-commit").is_empty());
 }
+
+#[test]
+fn branches_are_listed_newest_commit_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let git = |args: &[&str], date: &str| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .env("GIT_COMMITTER_DATE", date)
+            .env("GIT_AUTHOR_DATE", date)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"], "2026-01-01T00:00:00");
+    git(
+        &["commit", "-q", "--allow-empty", "-m", "a"],
+        "2026-01-01T00:00:00",
+    );
+    git(&["switch", "-q", "-c", "newer"], "2026-01-01T00:00:00");
+    git(
+        &["commit", "-q", "--allow-empty", "-m", "b"],
+        "2026-03-01T00:00:00",
+    );
+    git(
+        &["switch", "-q", "-c", "middle", "main"],
+        "2026-01-01T00:00:00",
+    );
+    git(
+        &["commit", "-q", "--allow-empty", "-m", "c"],
+        "2026-02-01T00:00:00",
+    );
+
+    assert_eq!(branches(root).unwrap(), vec!["newer", "middle", "main"]);
+    assert!(branches(&root.join("no-such-directory")).is_err());
+    assert_eq!(branch(root).as_deref(), Some("middle"));
+}

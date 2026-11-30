@@ -16,6 +16,7 @@ use super::tags::handle_tag_picker_key;
 use super::{Loop, RunOutcome};
 use crate::action_menu::{self, ActionMenu};
 use crate::app::{App, Focus, Request, View};
+use crate::branch_picker::BranchPicker;
 use crate::input;
 use crate::keybindings as keys;
 use crate::launch;
@@ -176,14 +177,11 @@ impl Loop<'_> {
             app.help.open();
             return Ok(Handled::Done);
         }
-        // So does the base and retarget branch picker.
+        // So does the branch picker, whichever branch it is choosing.
         if app.branch_picker.is_some() {
-            input::handle_branch_picker_key(app, client, key);
-            return Ok(Handled::Done);
-        }
-        // The comparison picker owns typed text and navigation while open.
-        if app.diff_branch_picker.is_some() {
-            self.diff_branch_picker_key(key);
+            if let Some((id, branch)) = input::handle_branch_picker_key(app, client, key) {
+                self.compare_against(id, branch);
+            }
             return Ok(Handled::Done);
         }
         // The action menu is typed at, so while it is open it owns every key
@@ -356,50 +354,44 @@ impl Loop<'_> {
         }
     }
 
-    fn diff_branch_picker_key(&mut self, key: KeyEvent) {
+    /// Diff the interaction `id` against `branch`, as chosen in the branch
+    /// picker, which stays open if the diff cannot be read. An empty `id` is
+    /// the new interaction not yet started.
+    fn compare_against(&mut self, id: String, branch: Option<String>) {
         let app = &mut *self.app;
         let client = self.client;
-        let Some(picker) = app.diff_branch_picker.as_mut() else {
-            return;
-        };
-        match picker.handle_key(key) {
-            crate::checkout_diff::BranchChoice::Stay => {}
-            crate::checkout_diff::BranchChoice::Cancel => app.diff_branch_picker = None,
-            crate::checkout_diff::BranchChoice::Select(branch) if picker.id.is_empty() => {
-                let Some(directory) = app.workspace.root() else {
-                    return app.show_warning("no checkout to diff yet");
-                };
-                match crate::checkout_diff::new_interaction_target(directory, branch.as_deref()) {
-                    Ok(target) => {
-                        app.checkout_diff = Some(crate::checkout_diff::read(target));
-                        app.diff_branch_picker = None;
-                        let reopened = app.diff_visible();
-                        super::requests::open_diff_pane(app, reopened);
-                    }
-                    Err(error) => app.show_error(format!("could not open the diff: {error:#}")),
+        if id.is_empty() {
+            let Some(directory) = app.workspace.root() else {
+                return app.show_warning("no checkout to diff yet");
+            };
+            match crate::checkout_diff::new_interaction_target(directory, branch.as_deref()) {
+                Ok(target) => {
+                    app.checkout_diff = Some(crate::checkout_diff::read(target));
+                    app.branch_picker = None;
+                    let reopened = app.diff_visible();
+                    super::requests::open_diff_pane(app, reopened);
                 }
+                Err(error) => app.show_error(format!("could not open the diff: {error:#}")),
             }
-            crate::checkout_diff::BranchChoice::Select(branch) => {
-                let id = picker.id.clone();
-                let result = client.set_diff_branch(&id, branch).and_then(|()| {
-                    let interaction = app
-                        .interactions
-                        .items
-                        .iter()
-                        .find(|row| row.id == id)
-                        .ok_or_else(|| anyhow::anyhow!("no interaction to diff"))?;
-                    crate::checkout_diff::target(client, interaction)
-                });
-                match result {
-                    Ok(target) => {
-                        app.checkout_diff = Some(crate::checkout_diff::read(target));
-                        app.diff_turn = false;
-                        app.diff_branch_picker = None;
-                        self.edit_reports.load(app, client);
-                    }
-                    Err(error) => {
-                        app.show_error(format!("could not change comparison branch: {error:#}"))
-                    }
+        } else {
+            let result = client.set_diff_branch(&id, branch).and_then(|()| {
+                let interaction = app
+                    .interactions
+                    .items
+                    .iter()
+                    .find(|row| row.id == id)
+                    .ok_or_else(|| anyhow::anyhow!("no interaction to diff"))?;
+                crate::checkout_diff::target(client, interaction)
+            });
+            match result {
+                Ok(target) => {
+                    app.checkout_diff = Some(crate::checkout_diff::read(target));
+                    app.diff_turn = false;
+                    app.branch_picker = None;
+                    self.edit_reports.load(app, client);
+                }
+                Err(error) => {
+                    app.show_error(format!("could not change comparison branch: {error:#}"))
                 }
             }
         }
@@ -562,8 +554,9 @@ impl Loop<'_> {
             }
             match self.client.diff_branches(&app.session_id) {
                 Ok(branches) => {
-                    app.diff_branch_picker = Some(crate::checkout_diff::BranchPicker::new(
+                    app.branch_picker = Some(BranchPicker::compare(
                         app.session_id.clone(),
+                        None,
                         branches,
                     ))
                 }

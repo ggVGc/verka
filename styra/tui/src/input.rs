@@ -69,17 +69,24 @@ pub fn handle_rename_prompt_key(app: &mut App, client: &Client, key: KeyEvent) {
 }
 
 /// A key for the open branch picker. A base is only remembered for the
-/// launch; a retarget or a return to a previous branch is done at once.
-pub fn handle_branch_picker_key(app: &mut App, client: &Client, key: KeyEvent) {
-    let Some(picker) = app.branch_picker.as_mut() else {
-        return;
-    };
+/// launch; a retarget or a return to a previous branch is done at once. A
+/// comparison is handed back as the interaction and branch to diff, the
+/// diff being the event loop's to read; the picker stays open until it is.
+pub fn handle_branch_picker_key(
+    app: &mut App,
+    client: &Client,
+    key: KeyEvent,
+) -> Option<(String, Option<String>)> {
+    let picker = app.branch_picker.as_mut()?;
     let choice = picker.handle_key(key);
+    if let BranchChoice::Compare { id, branch } = choice {
+        return Some((id, branch));
+    }
     if !matches!(choice, BranchChoice::Stay) {
         app.branch_picker = None;
     }
     match choice {
-        BranchChoice::Stay | BranchChoice::Cancel => {}
+        BranchChoice::Stay | BranchChoice::Cancel | BranchChoice::Compare { .. } => {}
         BranchChoice::Base(branch) => app.base_branch = branch,
         BranchChoice::Retarget(branch) => app.ask(Request::Retarget(branch)),
         BranchChoice::Restore(branch) => {
@@ -89,6 +96,7 @@ pub fn handle_branch_picker_key(app: &mut App, client: &Client, key: KeyEvent) {
             }
         }
     }
+    None
 }
 
 pub fn handle_integration_prompt_key(app: &mut App, key: KeyEvent) {
@@ -465,7 +473,7 @@ fn open_base_branch_picker(app: &mut App) {
     let Some(root) = app.workspace.root().map(Path::to_path_buf) else {
         return app.show_warning("no Workspace directory to list branches in");
     };
-    match crate::branch_picker::local_branches(&root) {
+    match styra_diff::git::branches(&root) {
         Ok(branches) if branches.is_empty() => {
             app.show_warning("this Workspace's repository has no local branches")
         }
@@ -478,7 +486,7 @@ fn open_base_branch_picker(app: &mut App) {
                 app.base_branch.as_deref(),
             ));
         }
-        Err(error) => app.show_warning(format!("could not list branches: {error:#}")),
+        Err(error) => app.show_warning(format!("could not list branches: {error}")),
     }
 }
 

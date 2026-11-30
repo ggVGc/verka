@@ -1,5 +1,6 @@
 //! Fuzzy branch pickers: the branch a new interaction's checkout starts
-//! from, and the branch an existing one is retargeted onto.
+//! from, the branch an existing one is retargeted onto, and the branch a
+//! checkout is diffed against.
 //!
 //! Without a base, a new checkout starts from the linked checkout carried
 //! over with `n`, or else from the Workspace's own. Choosing a base branch
@@ -9,51 +10,31 @@
 //! Retargeting lists the branches the interaction worked on before first,
 //! choosing one of which returns to it, then every other local branch,
 //! choosing one of which rebases onto it.
-
-use std::path::Path;
-use std::process::Command;
+//!
+//! Branches are listed newest commit first, the order the work being picked
+//! from was done in, as [`styra_diff::git::branches`] reads them.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use styra_ui::fuzzy_list::FuzzyList;
 use styra_ui::query::Edit;
-
-/// The local branches of the repository `directory` is in, the one with the
-/// newest commit first — the order the work being picked from was done in.
-/// Read here rather than through the server: there is no interaction yet to
-/// ask about, and the blank screen already reads its Workspace's branch the
-/// same way.
-pub fn local_branches(directory: &Path) -> anyhow::Result<Vec<String>> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args([
-            "for-each-ref",
-            "--sort=refname",
-            "--sort=-committerdate",
-            "--format=%(refname:strip=2)",
-            "refs/heads/",
-        ])
-        .output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "git could not list branches: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8(output.stdout)?
-        .lines()
-        .map(str::to_owned)
-        .collect())
-}
 
 /// A list of branches typed at, newest commit first. Each row stands for a
 /// branch, or for none at all where a picker offers a way back to no choice.
 pub struct BranchPicker {
     pub rows: Vec<String>,
     branches: Vec<Option<String>>,
-    /// For retargeting, which rows name a branch the interaction worked on
-    /// before, returned to rather than retargeted onto. `None` for a base.
-    previous: Option<Vec<bool>>,
+    purpose: Purpose,
     pub list: FuzzyList,
+}
+
+enum Purpose {
+    Base,
+    /// Which rows name a branch the interaction worked on before, returned
+    /// to rather than retargeted onto.
+    Retarget(Vec<bool>),
+    /// The interaction whose comparison branch is chosen; empty for the new
+    /// interaction not yet started.
+    Compare(String),
 }
 
 pub enum BranchChoice {
@@ -66,6 +47,13 @@ pub enum BranchChoice {
     Retarget(String),
     /// A row of [`BranchPicker::retarget`] naming a previous branch.
     Restore(String),
+    /// A row of [`BranchPicker::compare`] for the interaction `id`: `None`
+    /// is its first row, the automatic baseline, or for a new interaction
+    /// `HEAD` alone.
+    Compare {
+        id: String,
+        branch: Option<String>,
+    },
 }
 
 impl BranchPicker {
@@ -77,24 +65,18 @@ impl BranchPicker {
     pub fn base(
         default: Option<&str>,
         workspace: Option<&str>,
-        mut branches: Vec<String>,
+        branches: Vec<String>,
         chosen: Option<&str>,
     ) -> Self {
-        if let Some(index) = workspace.and_then(|w| branches.iter().position(|b| b == w)) {
-            let branch = branches.remove(index);
-            branches.insert(0, branch);
-        }
-        let mut rows = vec![match default {
+        let first = match default {
             Some(branch) => format!("Default ({branch})"),
             None => "Default".to_owned(),
-        }];
-        rows.extend(branches.iter().cloned());
-        let mut values = vec![None];
-        values.extend(branches.into_iter().map(Some));
+        };
+        let (rows, values) = first_row_then(first, workspace, branches);
         let row = chosen
             .and_then(|chosen| values.iter().position(|v| v.as_deref() == Some(chosen)))
             .unwrap_or(0);
-        Self::new(rows, values, None, row)
+        Self::new(rows, values, Purpose::Base, row)
     }
 
     /// The branch to move an interaction to. `previous` is its branch
@@ -121,28 +103,43 @@ impl BranchPicker {
             values.push(Some(branch));
             flags.push(false);
         }
-        Self::new(rows, values, Some(flags), 0)
+        Self::new(rows, values, Purpose::Retarget(flags), 0)
     }
 
-    fn new(
-        rows: Vec<String>,
-        branches: Vec<Option<String>>,
-        previous: Option<Vec<bool>>,
-        row: usize,
-    ) -> Self {
+    /// A comparison preference belonging to the interaction `id`,
+    /// independent of its integration target. The first row restores the
+    /// automatic baseline.
+    ///
+    /// With an empty `id` it is instead a choice for the new interaction not
+    /// yet started, kept only by the diff it opens; its first row is then
+    /// `HEAD`, and `workspace` is listed right below it as for a base.
+    pub fn compare(id: String, workspace: Option<&str>, branches: Vec<String>) -> Self {
+        let first = if id.is_empty() {
+            "HEAD (uncommitted changes only)"
+        } else {
+            "Automatic (integration target or first snapshot)"
+        };
+        let (rows, values) = first_row_then(first.to_owned(), workspace, branches);
+        Self::new(rows, values, Purpose::Compare(id), 0)
+    }
+
+    fn new(rows: Vec<String>, branches: Vec<Option<String>>, purpose: Purpose, row: usize) -> Self {
         Self {
             list: FuzzyList::at(&rows, row).keeping_order(),
             rows,
             branches,
-            previous,
+            purpose,
         }
     }
 
     /// What the list is for, said in its border.
     pub fn title(&self) -> &'static str {
-        match self.previous {
-            None => " Base branch · newest commits first ",
-            Some(_) => " Retarget onto branch · previous branches, then newest commits ",
+        match self.purpose {
+            Purpose::Base => " Base branch · newest commits first ",
+            Purpose::Retarget(_) => {
+                " Retarget onto branch · previous branches, then newest commits "
+            }
+            Purpose::Compare(_) => " Comparison branch · newest commits first ",
         }
     }
 
@@ -152,13 +149,17 @@ impl BranchPicker {
             KeyCode::Enter => {
                 if let Some(index) = self.list.selected_row(&self.rows) {
                     let branch = self.branches[index].clone();
-                    return match (&self.previous, branch) {
-                        (None, branch) => BranchChoice::Base(branch),
-                        (Some(previous), Some(branch)) if previous[index] => {
+                    return match (&self.purpose, branch) {
+                        (Purpose::Base, branch) => BranchChoice::Base(branch),
+                        (Purpose::Compare(id), branch) => BranchChoice::Compare {
+                            id: id.clone(),
+                            branch,
+                        },
+                        (Purpose::Retarget(previous), Some(branch)) if previous[index] => {
                             BranchChoice::Restore(branch)
                         }
-                        (Some(_), Some(branch)) => BranchChoice::Retarget(branch),
-                        (Some(_), None) => BranchChoice::Stay,
+                        (Purpose::Retarget(_), Some(branch)) => BranchChoice::Retarget(branch),
+                        (Purpose::Retarget(_), None) => BranchChoice::Stay,
                     };
                 }
             }
@@ -174,6 +175,24 @@ impl BranchPicker {
         }
         BranchChoice::Stay
     }
+}
+
+/// A first row standing for no branch, then `branches`, with `workspace`,
+/// the branch the Workspace's own checkout is on, moved to the top of them.
+fn first_row_then(
+    first: String,
+    workspace: Option<&str>,
+    mut branches: Vec<String>,
+) -> (Vec<String>, Vec<Option<String>>) {
+    if let Some(index) = workspace.and_then(|w| branches.iter().position(|b| b == w)) {
+        let branch = branches.remove(index);
+        branches.insert(0, branch);
+    }
+    let mut rows = vec![first];
+    rows.extend(branches.iter().cloned());
+    let mut values = vec![None];
+    values.extend(branches.into_iter().map(Some));
+    (rows, values)
 }
 
 #[cfg(test)]

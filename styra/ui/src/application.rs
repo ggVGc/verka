@@ -99,9 +99,9 @@ pub struct ApplicationOverlays<'a> {
     pub link_menu: Option<overlays::LinkMenuView<'a>>,
     /// The current window's actions, searchable, opened with Space.
     pub action_menu: Option<overlays::ActionMenuView<'a>>,
-    pub diff_branches: Option<crate::fuzzy_list::FuzzyListView<'a>>,
     /// The branch a new interaction's checkout starts from, or the one the
-    /// current interaction is retargeted onto, both opened with alt-b.
+    /// current interaction is retargeted onto, both opened with alt-b; or
+    /// the branch a diff compares against.
     pub branches: Option<crate::fuzzy_list::FuzzyListView<'a>>,
     /// The Workspaces with live work, searchable, opened with `v`.
     pub workspace_jump: Option<overlays::WorkspaceJumpView<'a>>,

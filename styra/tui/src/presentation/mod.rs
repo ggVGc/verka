@@ -840,16 +840,6 @@ fn draw_main(
             references: None,
             insert,
             link_menu,
-            diff_branches: app.diff_branch_picker.as_ref().map(|picker| {
-                styra_ui::fuzzy_list::FuzzyListView {
-                    title: " Comparison branch · newest commits first ",
-                    rows: &picker.rows,
-                    list: &picker.list,
-                    focused: true,
-                    empty_note: "no matching branches",
-                    hint: " type to narrow · ↑/↓ choose · Enter selects · Esc cancels ",
-                }
-            }),
             branches: app.branch_picker.as_ref().map(|picker| {
                 styra_ui::fuzzy_list::FuzzyListView {
                     title: picker.title(),

@@ -264,8 +264,8 @@ pub struct App {
     /// or branching what `checkout_from` lends.
     pub base_branch: Option<String>,
     /// The branch list open over the screen: the base of a pending new
-    /// Session (alt-b before its first message), or the branch to retarget
-    /// the current one onto (alt-b after).
+    /// Session (alt-b before its first message), the branch to retarget the
+    /// current one onto (alt-b after), or the branch a diff compares against.
     pub branch_picker: Option<crate::branch_picker::BranchPicker>,
     /// The sandbox policy: both of its layers, the sandbox they resolve to, and
     /// which layer the driva view's keys are editing. See [`Launch`].
@@ -313,7 +313,6 @@ pub struct App {
     /// The diff the diff pane shows. Kept after the pane is closed, but read
     /// afresh each time it is opened.
     pub checkout_diff: Option<styra_diff::CheckoutDiff>,
-    pub diff_branch_picker: Option<crate::checkout_diff::BranchPicker>,
     /// Temporarily use the preview pane for the diff without changing the
     /// operator's preview choice.
     pub diff_preview: bool,
@@ -654,7 +653,6 @@ impl App {
             auto_commit: false,
             transcript: Scroll::default(),
             checkout_diff: None,
-            diff_branch_picker: None,
             message_source: None,
             diff_preview: false,
             diff_turn: false,

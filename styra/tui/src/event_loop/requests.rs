@@ -699,8 +699,9 @@ pub(super) fn pick_new_interaction_base(app: &mut App) {
     };
     match styra_diff::git::branches(directory) {
         Ok(branches) => {
-            app.diff_branch_picker = Some(crate::checkout_diff::BranchPicker::new(
+            app.branch_picker = Some(crate::branch_picker::BranchPicker::compare(
                 String::new(),
+                app.workspace_branch.as_deref(),
                 branches,
             ))
         }

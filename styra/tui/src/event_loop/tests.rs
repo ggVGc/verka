@@ -569,7 +569,7 @@ fn a_new_interaction_diffs_its_checkout_against_a_chosen_branch() {
     };
 
     press(&mut event_loop, KeyCode::Char('d'));
-    let picker = event_loop.app.diff_branch_picker.as_ref().unwrap();
+    let picker = event_loop.app.branch_picker.as_ref().unwrap();
     let mut branches = picker.rows[1..].to_vec();
     branches.sort();
     assert_eq!(branches, ["main", "topic"]);
@@ -578,7 +578,7 @@ fn a_new_interaction_diffs_its_checkout_against_a_chosen_branch() {
         press(&mut event_loop, KeyCode::Char(key));
     }
     press(&mut event_loop, KeyCode::Enter);
-    assert!(event_loop.app.diff_branch_picker.is_none());
+    assert!(event_loop.app.branch_picker.is_none());
     assert!(event_loop.app.diff_focused());
     let diff = event_loop.app.checkout_diff.as_ref().unwrap();
     assert_eq!(diff.target().unwrap().base_branch.as_deref(), Some("main"));
@@ -603,7 +603,7 @@ fn a_new_interaction_diffs_its_checkout_against_a_chosen_branch() {
     press(&mut event_loop, KeyCode::Char('d'));
     assert!(!event_loop.app.diff_visible());
     press(&mut event_loop, KeyCode::Char('d'));
-    assert!(event_loop.app.diff_branch_picker.is_none());
+    assert!(event_loop.app.branch_picker.is_none());
     assert!(event_loop.app.diff_focused());
 
     press(&mut event_loop, KeyCode::Char('i'));
