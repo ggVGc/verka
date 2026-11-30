@@ -138,7 +138,53 @@ fn file_tree_rows<'a>(
 ) -> Vec<(Option<usize>, Line<'a>)> {
     let mut rows = Vec::new();
     Directory::of(files).rows(0, compact, &mut rows);
+    // Reserve the same digit widths for every file's two count columns.
+    for column in [4, 6] {
+        let width = rows
+            .iter()
+            .filter_map(|(index, line)| index.and(line.spans.get(column)))
+            .map(Span::width)
+            .max()
+            .unwrap_or(0);
+        for (index, line) in &mut rows {
+            if let Some(span) = index.and(line.spans.get_mut(column)) {
+                span.content = format!("{:>width$}", span.content).into();
+                span.style = span.style.fg(if column == 4 {
+                    theme::DIFF_COUNT_ADDED
+                } else {
+                    theme::DIFF_COUNT_REMOVED
+                });
+            }
+        }
+    }
     rows
+}
+
+/// Keep counts at the right edge, leaving long names the remaining columns.
+fn align_file_counts(rows: &mut [(Option<usize>, Line<'_>)], width: u16) {
+    let width = usize::from(width.saturating_sub(FILE_TREE_PADDING));
+    for (index, line) in rows {
+        if index.is_none() || line.spans.len() < 7 {
+            continue;
+        }
+        // The first three spans are indent, name and change marker, followed
+        // by a gap and the two counts. Any prompt marker stays with the name.
+        let counts: Vec<_> = line.spans.drain(3..7).skip(1).collect();
+        let count_width: usize = counts.iter().map(Span::width).sum();
+        let name_width = width.saturating_sub(count_width + 1);
+        let name = Line::from(
+            line.spans
+                .drain(..)
+                .map(|span| Span::styled(span.content.into_owned(), span.style))
+                .collect::<Vec<_>>(),
+        );
+        let mut name = styra_ui::text::truncate(name, name_width, None);
+        name.spans.push(Span::raw(
+            " ".repeat(width.saturating_sub(name.width() + count_width)),
+        ));
+        name.spans.extend(counts);
+        line.spans = name.spans;
+    }
 }
 
 /// Marks the selected file in the tree, in the room every file row's indent
@@ -549,13 +595,18 @@ fn render_inside(
                 }
             }
         }
-        // Only the name: its change marker keeps its own color.
+        // Lift the focused name and counts; the change marker keeps its color.
         if let Some(row) = selected {
             let spans = &mut rows[row].1.spans;
             let indent = spans[0].width() - Line::from(SELECTION_MARKER).width();
             spans[0] = Span::raw(format!("{}{SELECTION_MARKER}", " ".repeat(indent)));
             spans[1].style = spans[1].style.fg(theme::SELECTED_FILE_NAME);
+            if spans.len() >= 7 {
+                spans[4].style = spans[4].style.fg(theme::SUCCESS);
+                spans[6].style = spans[6].style.fg(theme::ERROR);
+            }
         }
+        align_file_counts(&mut rows, tree.width);
         let items = rows.into_iter().map(|(_, line)| ListItem::new(line));
         let list = List::new(items)
             .scroll_padding(5)

@@ -1322,8 +1322,15 @@ fn per_file_view_keeps_files_on_the_left_and_only_the_selected_patch_on_the_righ
     // padding and tree border put the patch at column 30.
     let tree = |row: &&str| row.chars().take(30).collect::<String>();
     let patch = |row: &&str| row.chars().skip(30).collect::<String>();
-    for name in ["▾ src/", "  a.rs [M] +2 -1", "› b.txt [M] +1 -1"] {
+    for name in ["▾ src/", "  a.rs [M]", "› b.txt [M]"] {
         assert!(rows.iter().any(|row| tree(row).contains(name)), "{output}");
+    }
+    for (name, counts) in [("a.rs [M]", "+2 -1"), ("b.txt [M]", "+1 -1")] {
+        assert!(
+            rows.iter().any(|row| tree(row).contains(name)
+                && tree(row).ends_with(&format!("{counts}  │"))),
+            "{output}"
+        );
     }
     assert!(
         rows.iter()
@@ -1597,7 +1604,9 @@ fn selection_remains_visible_in_a_long_file_tree() {
 #[test]
 fn the_selected_file_sits_on_a_soft_band_and_keeps_its_markers_color() {
     let text = "diff --git a/a b/a\nnew file mode 100644\n\
-            diff --git a/b b/b\ndeleted file mode 100644\n";
+            @@ -1 +1 @@\n-old\n+new\n\
+            diff --git a/b b/b\ndeleted file mode 100644\n\
+            @@ -1 +1 @@\n-old\n+new\n";
     let buffer = draw_frame(40, 12, |frame| {
         render(
             frame,
@@ -1629,6 +1638,18 @@ fn the_selected_file_sits_on_a_soft_band_and_keeps_its_markers_color() {
     assert_eq!(buffer[(3, selected)].fg, theme::SELECTED_FILE_NAME);
     assert_ne!(buffer[(3, other)].fg, theme::SELECTED_FILE_NAME);
     assert_eq!(buffer[(6, selected)].fg, theme::ERROR);
+    for (row, added, removed) in [
+        (selected, theme::SUCCESS, theme::ERROR),
+        (other, theme::DIFF_COUNT_ADDED, theme::DIFF_COUNT_REMOVED),
+    ] {
+        for (symbol, color) in [("+", added), ("-", removed)] {
+            let x = (1..20)
+                .find(|&x| buffer[(x, row)].symbol() == symbol)
+                .expect("file row has a change count");
+            assert_eq!(buffer[(x, row)].fg, color);
+            assert_eq!(buffer[(x + 1, row)].fg, color);
+        }
+    }
 }
 
 #[test]
@@ -2340,6 +2361,43 @@ fn the_diff_scrolls_beneath_a_header_that_stays() {
     assert!(output.contains("against"), "{output}");
     assert!(output.contains("fn x19() {}"), "{output}");
     assert!(!output.contains("diff --git"), "{output}");
+}
+
+#[test]
+fn file_counts_share_right_aligned_columns_when_names_are_clipped() {
+    let text = format!(
+        "diff --git a/a b/a\n@@ -0,0 +1,12 @@\n{}\
+         diff --git a/very_long_文件_name.rs b/very_long_文件_name.rs\n\
+         @@ -1,10 +1 @@\n{}+new\n\
+         diff --git a/zzz b/zzz\n",
+        "+new\n".repeat(12),
+        "-old\n".repeat(10),
+    );
+    let files = filtered_file_diffs(&text, None);
+    for width in [24, 60] {
+        let mut rows = file_tree_rows(&files, true);
+        rows[1].1.spans.push(prompt_marker());
+        let unchanged = rows[2].1.clone();
+        align_file_counts(&mut rows, width);
+        let first = &rows[0].1;
+        let second = &rows[1].1;
+        assert_eq!(first.width(), usize::from(width - FILE_TREE_PADDING));
+        assert_eq!(second.width(), first.width());
+        assert!(first.to_string().ends_with("+12  -0"));
+        assert!(second.to_string().ends_with(" +1 -10"));
+        let count = first.spans.len() - 3;
+        assert_eq!(first.spans[count].style.fg, Some(theme::DIFF_COUNT_ADDED));
+        assert_eq!(
+            first.spans[count + 2].style.fg,
+            Some(theme::DIFF_COUNT_REMOVED)
+        );
+        assert_eq!(rows[2].1, unchanged);
+        if width == 24 {
+            assert!(second.to_string().contains('…'));
+        } else {
+            assert!(second.spans.iter().any(|span| *span == prompt_marker()));
+        }
+    }
 }
 
 #[test]

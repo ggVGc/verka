@@ -186,6 +186,9 @@ pub const DIFF_REMOVED_BACKGROUND: Color = palette::FAINT_RED;
 /// Stronger, soft fills for the diff overview's contiguous edit sections.
 pub const DIFF_MAP_ADDED: Color = palette::GREEN_TINT_BRIGHT;
 pub const DIFF_MAP_REMOVED: Color = palette::RED_TINT_BRIGHT;
+/// Subdued additions and removals in the file list's count columns.
+pub const DIFF_COUNT_ADDED: Color = palette::DEEP_GREEN;
+pub const DIFF_COUNT_REMOVED: Color = palette::MUTED_ROSE;
 /// Red mixed into removed lines' syntax colors.
 pub const DIFF_REMOVED_FOREGROUND_TINT: Color = palette::RED_FG;
 /// What edited words on a removed line are lifted toward, so their faded,
