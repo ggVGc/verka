@@ -269,6 +269,44 @@ fn compact_drops_context_and_file_metadata() {
     );
 }
 
+/// A blank line of a file added or removed whole is hinted in its gutter
+/// only, like the rest of the file, not banded across the panel.
+#[test]
+fn whole_file_blank_lines_are_unbanded() {
+    for name in ["new.rs", "new.unknown"] {
+        for (mode, from, to, hunk, sign) in [
+            (
+                "new",
+                String::from("/dev/null"),
+                format!("b/{name}"),
+                "@@ -0,0 +1,3 @@",
+                '+',
+            ),
+            (
+                "deleted",
+                format!("a/{name}"),
+                String::from("/dev/null"),
+                "@@ -1,3 +0,0 @@",
+                '-',
+            ),
+        ] {
+            let text = format!(
+                "diff --git a/{name} b/{name}\n{mode} file mode 100644\n\
+                 --- {from}\n+++ {to}\n{hunk}\n{sign}fn a() {{}}\n{sign}\n{sign}fn b() {{}}"
+            );
+            let lines = diff_body_lines(&text, None, false);
+            let mut filled = lines.clone();
+            fill_changed_rows(&mut filled, 80);
+            let blank = lines
+                .iter()
+                .position(|line| self::text(line).trim_end().ends_with(sign))
+                .unwrap();
+            assert_eq!(filled[blank], lines[blank], "{name} {mode}");
+            assert!(filled[blank].width() < 80, "{name} {mode}");
+        }
+    }
+}
+
 #[test]
 fn diff_line_numbers_follow_hunk_positions_and_disappear_without_them() {
     for (case, diff, expected) in [

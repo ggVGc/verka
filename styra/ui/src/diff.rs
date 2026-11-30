@@ -387,8 +387,19 @@ fn gutter_tinted(mut row: Line<'static>, line: &str, gutter: usize) -> Line<'sta
         Some('-') => theme::DIFF_REMOVED_BACKGROUND,
         _ => return row,
     };
-    for span in row.spans.iter_mut().take(gutter) {
-        span.style = span.style.bg(background);
+    let mut blank = true;
+    for (index, span) in row.spans.iter_mut().enumerate() {
+        if index < gutter {
+            span.style = span.style.bg(background);
+        } else {
+            blank &= span.content.is_empty();
+        }
+    }
+    // A blank line has no code to end the row unhinted, and
+    // [`fill_changed_rows`] would take the sign's hint for a band. Wrapping
+    // drops empty spans, so it is a space.
+    if blank {
+        row.spans.push(Span::raw(" "));
     }
     row
 }
