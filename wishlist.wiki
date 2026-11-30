@@ -1,3 +1,4 @@
+- Native workflow for creating a temporary integration branch with all the changes from multiple current interaction worktrees
 - Detect if agent tries to write to ro-mounted paths:
   - Stop interaction and ask user if it's okay (if enabled through interaction option)
 - New interaction mode:
