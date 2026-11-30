@@ -3,6 +3,28 @@ use crossterm::event::{Event, KeyCode, KeyModifiers};
 use std::thread;
 use std::time::Duration;
 
+#[test]
+fn closing_and_reopening_the_diff_keeps_its_fullscreen_choice() {
+    for navigator_open in [false, true] {
+        let mut app = crate::presentation::test_support::app("s1");
+        app.interactions.open = navigator_open;
+        requests::open_diff_pane(&mut app, false);
+        assert!(!app.diff_maximized);
+
+        for maximized in [true, false] {
+            crate::input::handle_diff_key(&mut app, KeyCode::Char('D').into());
+            assert_eq!(app.diff_maximized, maximized);
+            crate::input::handle_diff_key(&mut app, KeyCode::Char('d').into());
+            assert!(!app.diff_visible());
+
+            requests::open_diff_pane(&mut app, false);
+            assert!(app.diff_visible());
+            assert_eq!(app.diff_maximized, maximized);
+            assert_eq!(app.diff_focused(), maximized || !navigator_open);
+        }
+    }
+}
+
 /// A server that answers nothing, and says what it was asked.
 #[derive(Default)]
 struct Unreachable {

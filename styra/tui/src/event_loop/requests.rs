@@ -682,8 +682,7 @@ impl Loop<'_> {
 /// of interaction does, leaves the keys with whichever side had them.
 pub(super) fn open_diff_pane(app: &mut App, reopened: bool) {
     if !reopened {
-        app.diff_interaction_focus = app.interactions.open;
-        app.diff_maximized = false;
+        app.diff_interaction_focus = app.interactions.open && !app.diff_maximized;
     }
     app.diff_preview = true;
     app.diff_turn = false;

@@ -328,7 +328,7 @@ pub struct App {
     /// rather than in a column to its left.
     pub diff_files_below: bool,
     /// Whether the diff pane takes the whole interaction view, hiding the
-    /// log; a newly opened pane starts under the log again.
+    /// log. Kept when the pane is closed and reopened.
     pub diff_maximized: bool,
     /// The turn diff the side diff shows while [`Self::diff_turn`] is set.
     pub turn_diff: Option<crate::turn_diff::TurnDiffPanel>,
