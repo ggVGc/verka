@@ -453,9 +453,10 @@ fn a_branch_marker_reads_by_the_name_of_where_it_leads() {
 }
 
 /// The branches off where a marker leads sit inside its band, each a
-/// marker of its own, indented a step further per generation.
+/// marker of its own, hung from a tree edge a step further in per
+/// generation while its bar stays on the band's left edge.
 #[test]
-fn a_branch_marker_shows_its_child_branches_indented_beneath_it() {
+fn a_branch_marker_shows_its_child_branches_as_a_tree_beneath_it() {
     use styra_protocol::event::BranchDirection;
     let event = AgentEvent::Branched {
         direction: BranchDirection::To,
@@ -489,9 +490,9 @@ fn a_branch_marker_shows_its_child_branches_indented_beneath_it() {
         [
             divider.as_str(),
             "▌ Retry backoff",
-            "  ▌ Jitter",
-            "    ▌ Cap",
-            "  ▌ Metrics",
+            "▌ ├─ Jitter",
+            "▌ │  └─ Cap",
+            "▌ └─ Metrics",
             divider.as_str(),
         ]
     );
@@ -514,7 +515,13 @@ fn a_branch_marker_shows_its_child_branches_indented_beneath_it() {
         .map(|row| row.style.bg == cursor)
         .collect::<Vec<_>>();
     assert_eq!(marked, [false, false, false, true, false, false]);
-    assert_eq!(rows[3].to_string().trim_end(), "    • Cap");
+    assert_eq!(rows[3].to_string().trim_end(), "▌ │  └─ Cap");
+    // Its bar turns red in place of the dot other rows take.
+    assert_eq!(
+        rows[3].spans[0].style.fg,
+        Some(theme::SELECTED_ENTRY_MARKER)
+    );
+    assert_eq!(rows[1].spans[0].style.fg, Some(theme::BRANCH_TO));
     let on_marker = EventEntry {
         selected_branch: None,
         ..selected
@@ -524,8 +531,70 @@ fn a_branch_marker_shows_its_child_branches_indented_beneath_it() {
     assert!(rows[2..].iter().all(|row| row.style.bg != cursor));
 }
 
+/// A branch's status block moves in with its name, to the right of the tree
+/// edge it hangs from, while the bar stays on the band's left edge; the
+/// tree runs on past each message to the rows below it.
+#[test]
+fn a_branch_marker_hangs_its_branches_status_blocks_from_the_tree() {
+    use crate::interactions::{InteractionState, InteractionStatus};
+    use styra_protocol::event::BranchDirection;
+    use styra_protocol::CompletionState;
+    let event = AgentEvent::Branched {
+        direction: BranchDirection::To,
+        session: "4f1c-session-id".into(),
+        name: None,
+    };
+    let idle = Some(InteractionState {
+        status: InteractionStatus::Idle,
+        stop_reason: None,
+        rate_limited: None,
+        newly_idle: false,
+        completion: CompletionState::Active,
+    });
+    let link = |name, message, children| BranchLink {
+        name: Some(name),
+        message,
+        state: idle.clone(),
+        children,
+        ..Default::default()
+    };
+    let entry = EventEntry {
+        has_detail: false,
+        branch: link(
+            "Retry backoff",
+            Some("Doubled it"),
+            vec![
+                link(
+                    "Jitter",
+                    Some("Added jitter"),
+                    vec![link("Cap", Some("Capped at 30s"), Vec::new())],
+                ),
+                link("Metrics", None, Vec::new()),
+            ],
+        ),
+        ..entry_of(&event, version())
+    };
+    let rows = entry_rows_with_max_rows(&entry, 40, 20, render_of())
+        .into_iter()
+        .map(|row| row.to_string().trim_end().to_owned())
+        .filter(|row| !row.starts_with('─'))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [
+            "▌  ●  Retry backoff",
+            "  │ « Doubled it",
+            "▌ ├─  ●  Jitter",
+            "  │  │   « Added jitter",
+            "▌ │  └─  ●  Cap",
+            "  │         « Capped at 30s",
+            "▌ └─  ●  Metrics",
+        ]
+    );
+}
+
 /// A branch beneath a marker quotes its last message under its row, as
-/// the marker does its own, at that branch's indent.
+/// the marker does its own, as far in as that branch's name.
 #[test]
 fn a_child_branch_shows_its_last_message_beneath_it() {
     use styra_protocol::event::BranchDirection;
@@ -565,12 +634,12 @@ fn a_child_branch_shows_its_last_message_beneath_it() {
         rows,
         [
             "▌ Retry backoff",
-            "    « Doubled it",
-            "  ▌ Jitter",
-            "      « Added jitter",
-            "    ▌ Cap",
-            "        « Capped at 30s",
-            "  ▌ Metrics",
+            "  │ « Doubled it",
+            "▌ ├─ Jitter",
+            "  │  │   « Added jitter",
+            "▌ │  └─ Cap",
+            "  │         « Capped at 30s",
+            "▌ └─ Metrics",
         ]
     );
 
@@ -587,7 +656,7 @@ fn a_child_branch_shows_its_last_message_beneath_it() {
         .filter(|row| row.style.bg == cursor)
         .map(|row| row.to_string().trim_end().to_owned())
         .collect::<Vec<_>>();
-    assert_eq!(marked, ["    • Cap"]);
+    assert_eq!(marked, ["▌ │  └─ Cap"]);
 }
 
 /// A marker and the branches beneath it carry their `#tags` after the
@@ -632,8 +701,8 @@ fn a_branch_marker_shows_the_tags_of_where_it_leads() {
         text,
         [
             "▌ Retry backoff  #retries #infra",
-            "  ▌ Cap  #cap",
-            "  ▌ Untagged",
+            "▌ ├─ Cap  #cap",
+            "▌ └─ Untagged",
         ]
     );
     let tag = rows[1]

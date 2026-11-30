@@ -1410,18 +1410,25 @@ fn build_branch_entry_rows(
     // left before its detail does.
     let mut children = branch_children_rows(
         &entry.branch.children,
-        1,
+        &[],
         width,
         render.protocol,
         &mut entry.selected_branch.map(|at| at + 1),
     );
     children.truncate(max_rows - border_rows - 1);
-    let content = build_entry_content_rows(
+    let mut content = build_entry_content_rows(
         entry,
         width,
         max_rows - border_rows - children.len(),
         render,
     );
+    // The tree its branches hang from runs down from under its status block,
+    // past its detail and message.
+    if !children.is_empty() {
+        for row in content.iter_mut().skip(1) {
+            *row = with_rail(std::mem::take(row), 2, Style::default().fg(theme::INACTIVE));
+        }
+    }
     let divider = Line::from(Span::styled("─".repeat(width), Style::default().fg(color)));
     let mut rows = Vec::with_capacity(content.len() + children.len() + border_rows);
     if !entry.branch_follows_marker {
@@ -1434,13 +1441,15 @@ fn build_branch_entry_rows(
 }
 
 /// The branches taken off where a marker leads, within its band: each one a
-/// collapsed `branched to` marker of its own, indented `depth` steps, with its
-/// last message under it and its own branches a step further in beneath
-/// that. `cursor` counts down the branches
-/// still to draw before the selected one, which it reaches at `Some(1)`.
+/// collapsed `branched to` marker of its own, hung from the tree the live
+/// list draws, with its last message under it and its own branches a level
+/// further in beneath that. `rails` says, for each level above, whether
+/// more branches follow there, which is where a `│` runs down past these
+/// rows. `cursor` counts down the branches still to draw before the
+/// selected one, which it reaches at `Some(1)`.
 fn branch_children_rows(
     children: &[BranchLink<'_>],
-    depth: usize,
+    rails: &[bool],
     width: usize,
     protocol: Protocol,
     cursor: &mut Option<usize>,
@@ -1450,8 +1459,10 @@ fn branch_children_rows(
         session: String::new(),
         name: None,
     };
+    let rail_style = Style::default().fg(theme::INACTIVE);
     let mut rows = Vec::new();
-    for child in children {
+    for (index, child) in children.iter().enumerate() {
+        let more = index + 1 < children.len();
         let entry = EventEntry {
             event: &event,
             // Drawn as part of its parent's rows, which the cache keys on.
@@ -1469,12 +1480,24 @@ fn branch_children_rows(
         *cursor = cursor.map(|left| left.saturating_sub(1));
         let row = summary_line(&entry, SummaryContext::EventList, protocol);
         let mut row = selected_summary_line(row, false, entry.selected);
-        row.spans.insert(0, Span::raw("  ".repeat(depth)));
+        // The bar stays on the band's edge; the tree goes between it and
+        // the status block, which moves in with the name.
+        let edge = format!("{}{}", tree_rails(rails), if more { "├─ " } else { "└─ " });
+        row.spans
+            .insert(1.min(row.spans.len()), Span::styled(edge, rail_style));
         let row = with_entry_backdrop(truncate_line(row, width, false), &entry);
-        // Its last message beneath it, as the marker's own sits beneath its
-        // summary row.
+        let mut inner = rails.to_vec();
+        inner.push(more);
+        // Its last message beneath it, as far in as its name, with the tree
+        // running on past it to the rows it is connected to below.
         let message = branch_message_line(child).map(|mut line| {
-            line.spans.insert(0, Span::raw("  ".repeat(depth)));
+            line.spans.insert(
+                0,
+                Span::styled(format!("  {}", tree_rails(&inner)), rail_style),
+            );
+            if !child.children.is_empty() {
+                line = with_rail(line, 2 + BRANCH_TREE_STEP * inner.len(), rail_style);
+            }
             truncate_line(line, width, false)
         });
         let fade = finished_branch(&entry) && !entry.selected;
@@ -1488,13 +1511,72 @@ fn branch_children_rows(
         }
         rows.extend(branch_children_rows(
             &child.children,
-            depth + 1,
+            &inner,
             width,
             protocol,
             cursor,
         ));
     }
     rows
+}
+
+/// How far in each level of a marker's branch tree is drawn.
+const BRANCH_TREE_STEP: usize = 3;
+
+/// The columns of a branch tree above a row: a `│` for each level that has
+/// more branches still to come below it.
+fn tree_rails(rails: &[bool]) -> String {
+    rails
+        .iter()
+        .map(|&more| if more { "│  " } else { "   " })
+        .collect()
+}
+
+/// `line` with a `│` drawn at `column`, where the line is blank there, so a
+/// branch tree runs on past a row that is not one of its own.
+fn with_rail(line: Line<'static>, column: usize, style: Style) -> Line<'static> {
+    use unicode_width::UnicodeWidthChar;
+    let Line {
+        spans: old,
+        style: line_style,
+        alignment,
+    } = line;
+    let mut spans = Vec::with_capacity(old.len() + 2);
+    let mut at = 0;
+    let mut reached = false;
+    for span in old {
+        let start = at;
+        at += span.width();
+        if reached || at <= column {
+            spans.push(span);
+            continue;
+        }
+        reached = true;
+        let mut col = start;
+        let blank = span.content.char_indices().find_map(|(byte, character)| {
+            let here = col;
+            col += character.width().unwrap_or(0);
+            (here == column && character == ' ').then_some(byte)
+        });
+        match blank {
+            Some(byte) => {
+                let text = span.content.as_ref();
+                spans.push(Span::styled(text[..byte].to_owned(), span.style));
+                spans.push(Span::styled("│", style));
+                spans.push(Span::styled(text[byte + 1..].to_owned(), span.style));
+            }
+            None => spans.push(span),
+        }
+    }
+    if !reached {
+        spans.push(Span::raw(" ".repeat(column - at)));
+        spans.push(Span::styled("│", style));
+    }
+    Line {
+        spans,
+        style: line_style,
+        alignment,
+    }
 }
 
 fn build_entry_content_rows(
@@ -1625,8 +1707,9 @@ fn finished_branch(entry: &EventEntry<'_>) -> bool {
 }
 
 /// A conversation already starts with a direction glyph, so tint that glyph
-/// rather than inserting another marker. Other events reserve the same first
-/// column for a small red dot when selected.
+/// rather than inserting another marker, and a branch marker tints its bar.
+/// Other events reserve the same first column for a small red dot when
+/// selected.
 fn selected_summary_line(
     mut line: Line<'static>,
     is_conversation: bool,
@@ -1640,7 +1723,13 @@ fn selected_summary_line(
             glyph.style = glyph.style.fg(theme::SELECTED_ENTRY_MARKER);
         }
     } else if let Some(lead) = line.spans.get_mut(0) {
-        *lead = Span::styled("• ", Style::default().fg(theme::SELECTED_ENTRY_MARKER));
+        // A branch marker's bar is already there to mark it with: it turns
+        // red rather than giving way to the dot.
+        if lead.content == "▌ " {
+            lead.style = lead.style.fg(theme::SELECTED_ENTRY_MARKER);
+        } else {
+            *lead = Span::styled("• ", Style::default().fg(theme::SELECTED_ENTRY_MARKER));
+        }
     }
     line
 }
