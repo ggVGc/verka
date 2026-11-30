@@ -1,5 +1,50 @@
 use super::*;
 
+#[test]
+#[ignore = "requires a real git binary"]
+fn real_git_refuses_an_ambiguous_branch_worktree() {
+    if !fixture::git_available() {
+        eprintln!("skipping: no usable git");
+        return;
+    }
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("checkout");
+    let linked = base.path().join("linked checkout");
+    std::fs::create_dir_all(&root).unwrap();
+    fixture::init(&root);
+    fixture::commit_empty(&root, "root");
+    let branch = SystemGit.current_branch(&root).unwrap().unwrap();
+
+    assert_eq!(
+        SystemGit.branch_worktree(&root, &branch).unwrap(),
+        Some(root.clone())
+    );
+    assert_eq!(SystemGit.branch_worktree(&root, "missing").unwrap(), None);
+    Invocation::new(&root, "force a duplicate branch checkout")
+        .args(["worktree", "add", "--force"])
+        .arg(&linked)
+        .arg(&branch)
+        .succeed()
+        .unwrap();
+
+    let error = SystemGit
+        .branch_worktree(&root, &branch)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("multiple worktrees"), "{error}");
+    assert!(error.contains(&branch), "{error}");
+    assert!(error.contains(&root.display().to_string()), "{error}");
+    assert!(error.contains(&linked.display().to_string()), "{error}");
+    // Refuse regardless of which checkout initiates the lookup.
+    assert!(SystemGit.branch_worktree(&linked, &branch).is_err());
+
+    SystemGit.remove_worktree(&root, &linked).unwrap();
+    assert_eq!(
+        SystemGit.branch_worktree(&root, &branch).unwrap(),
+        Some(root)
+    );
+}
+
 /// The working-tree question as `git` actually answers it, including the
 /// part Styra depends on that a status summary could plausibly omit: an
 /// untracked file counts as uncommitted work.

@@ -98,6 +98,8 @@ pub trait Git: Send + Sync {
     fn rebase_in_progress(&self, _checkout: &Path) -> Result<bool> {
         anyhow::bail!("this Git backend does not support rebasing")
     }
+    /// Find the checkout holding `branch`, refusing an ambiguous target when
+    /// Git lists the branch in more than one worktree.
     fn branch_worktree(&self, _checkout: &Path, _branch: &str) -> Result<Option<PathBuf>> {
         anyhow::bail!("this Git backend does not support integration")
     }
@@ -395,20 +397,42 @@ impl Git for SystemGit {
             .args(["worktree", "list", "--porcelain", "-z"])
             .output()?;
         let mut path = None;
+        let mut matches = Vec::new();
         for field in listing.split('\0') {
-            if let Some(value) = field.strip_prefix("worktree ") {
+            if field.is_empty() {
+                path = None;
+            } else if let Some(value) = field.strip_prefix("worktree ") {
                 path = Some(PathBuf::from(value));
             } else if field.strip_prefix("branch ") == Some(&format!("refs/heads/{branch}")) {
-                return Ok(path);
+                if let Some(path) = path.take() {
+                    matches.push(path);
+                }
             }
         }
-        Ok(None)
+        if matches.len() > 1 {
+            let paths = matches
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            tracing::warn!(repository = %checkout.display(), branch, worktrees = %paths,
+                "target branch is checked out in multiple worktrees");
+            anyhow::bail!(
+                "target branch {branch:?} is checked out in multiple worktrees:\n{paths}\n\
+                 leave the target branch checked out in only one worktree before integrating"
+            );
+        }
+        let target = matches.pop();
+        tracing::debug!(repository = %checkout.display(), branch, worktree = ?target,
+            "resolved target branch checkout");
+        Ok(target)
     }
 
     fn squash_merge(&self, checkout: &Path, branch: &str, message: &str) -> Result<String> {
         anyhow::ensure!(
             !self.has_uncommitted_changes(checkout)?,
-            "the source checkout has uncommitted changes"
+            "the source checkout {} has uncommitted changes",
+            checkout.display()
         );
         anyhow::ensure!(
             self.is_ancestor(checkout, "HEAD", branch)?,
@@ -547,6 +571,8 @@ impl Git for SystemGit {
         let status = Invocation::new(checkout, "read the working tree status")
             .args(["status", "--porcelain"])
             .output()?;
+        tracing::debug!(checkout = %checkout.display(), status = %status,
+            "read git working tree status");
         Ok(!status.trim().is_empty())
     }
 

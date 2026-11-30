@@ -390,9 +390,19 @@ impl ServerState {
                 );
             }
             if let Some(target) = self.inner.git.branch_worktree(path, &source)? {
+                tracing::info!(session_id = id, source_branch = %source,
+                    source_checkout = %target.display(), "checking integration source checkout");
+                let dirty = self.inner.git.has_uncommitted_changes(&target)?;
+                if dirty {
+                    tracing::warn!(session_id = id, source_branch = %source,
+                        source_checkout = %target.display(),
+                        "integration refused: source checkout has uncommitted changes");
+                }
                 anyhow::ensure!(
-                    !self.inner.git.has_uncommitted_changes(&target)?,
-                    "the source checkout has uncommitted changes"
+                    !dirty,
+                    "the source checkout {} for branch {:?} has uncommitted changes",
+                    target.display(),
+                    source
                 );
                 for interaction in self.inner.interactions.lock().unwrap().values() {
                     anyhow::ensure!(
@@ -532,6 +542,9 @@ impl ServerState {
                 store_progress(&session.path.join(journal::INTEGRATION_FILE), &progress)?;
                 self.inner.git.add_worktree(path, &source, &target)?;
             }
+            tracing::info!(session_id = id, source_branch = %source,
+                source_checkout = %target.display(), temporary,
+                "selected integration source checkout");
             anyhow::ensure!(
                 self.inner.git.current_branch(&target)?.as_deref() == Some(&source),
                 "the source checkout switched branches before the squash merge"
