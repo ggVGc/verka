@@ -233,13 +233,13 @@ fn the_branch_picker_retargets_or_keeps_a_base() {
     assert!(app.branch_picker.is_none());
     assert!(matches!(app.take_request(), Some(Request::Retarget(target)) if target == "release"));
 
-    app.branch_picker = Some(BranchPicker::base(None, vec!["main".into()], None));
+    app.branch_picker = Some(BranchPicker::base(None, None, vec!["main".into()], None));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Down));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.base_branch.as_deref(), Some("main"));
     assert!(app.take_request().is_none());
 
-    app.branch_picker = Some(BranchPicker::base(None, vec!["main".into()], None));
+    app.branch_picker = Some(BranchPicker::base(None, None, vec!["main".into()], None));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Esc));
     assert!(app.branch_picker.is_none());
     assert_eq!(app.base_branch.as_deref(), Some("main"));

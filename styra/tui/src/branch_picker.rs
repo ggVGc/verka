@@ -71,8 +71,19 @@ pub enum BranchChoice {
 impl BranchPicker {
     /// The base of a new interaction's checkout. `default` names where the
     /// launch starts without a choice, when known. The list opens on
-    /// `chosen`, the base already picked, if it is listed.
-    pub fn base(default: Option<&str>, branches: Vec<String>, chosen: Option<&str>) -> Self {
+    /// `chosen`, the base already picked, if it is listed. `workspace`, the
+    /// branch the Workspace's own checkout is on, is listed right below the
+    /// first row, ahead of the newest commits.
+    pub fn base(
+        default: Option<&str>,
+        workspace: Option<&str>,
+        mut branches: Vec<String>,
+        chosen: Option<&str>,
+    ) -> Self {
+        if let Some(index) = workspace.and_then(|w| branches.iter().position(|b| b == w)) {
+            let branch = branches.remove(index);
+            branches.insert(0, branch);
+        }
         let mut rows = vec![match default {
             Some(branch) => format!("Default ({branch})"),
             None => "Default".to_owned(),

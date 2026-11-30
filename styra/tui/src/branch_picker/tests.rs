@@ -8,6 +8,7 @@ fn press(picker: &mut BranchPicker, code: KeyCode) -> BranchChoice {
 fn typing_narrows_without_reordering_and_enter_picks_the_branch() {
     let mut picker = BranchPicker::base(
         Some("main (Workspace)"),
+        None,
         vec!["z-new-topic".into(), "a-old-topic".into(), "other".into()],
         None,
     );
@@ -41,7 +42,7 @@ fn typing_narrows_without_reordering_and_enter_picks_the_branch() {
 #[test]
 fn the_first_row_clears_the_choice_and_reopening_starts_on_it() {
     let branches = vec!["main".to_owned(), "topic".to_owned()];
-    let mut picker = BranchPicker::base(None, branches.clone(), Some("topic"));
+    let mut picker = BranchPicker::base(None, None, branches.clone(), Some("topic"));
     assert_eq!(picker.list.selected_row(&picker.rows), Some(2));
     press(&mut picker, KeyCode::Up);
     press(&mut picker, KeyCode::Up);
@@ -49,8 +50,20 @@ fn the_first_row_clears_the_choice_and_reopening_starts_on_it() {
         press(&mut picker, KeyCode::Enter),
         BranchChoice::Base(None)
     ));
-    let unlisted = BranchPicker::base(None, branches, Some("gone"));
+    let unlisted = BranchPicker::base(None, None, branches, Some("gone"));
     assert_eq!(unlisted.list.selected_row(&unlisted.rows), Some(0));
+}
+
+#[test]
+fn the_workspace_branch_is_listed_first_below_the_default() {
+    let branches = vec!["topic".to_owned(), "main".to_owned(), "old".to_owned()];
+    let picker = BranchPicker::base(Some("main (Workspace)"), Some("main"), branches, None);
+    assert_eq!(
+        picker.rows,
+        vec!["Default (main (Workspace))", "main", "topic", "old"]
+    );
+    let unlisted = BranchPicker::base(None, Some("gone"), vec!["topic".into()], None);
+    assert_eq!(unlisted.rows, vec!["Default", "topic"]);
 }
 
 #[test]

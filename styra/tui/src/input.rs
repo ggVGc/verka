@@ -473,6 +473,7 @@ fn open_base_branch_picker(app: &mut App) {
             let default = crate::presentation::default_source_branch(app);
             app.branch_picker = Some(BranchPicker::base(
                 default.as_deref(),
+                app.workspace_branch.as_deref(),
                 branches,
                 app.base_branch.as_deref(),
             ));
