@@ -432,7 +432,7 @@ fn completion_checks_older_checkout_records_without_a_base() {
 }
 
 #[test]
-fn completion_checks_a_workspace_in_an_unrecorded_worktree() {
+fn completion_allows_work_on_the_branch_of_a_workspace_in_a_linked_worktree() {
     let fixture = Fixture::new();
     fixture.feature();
     let workspace =
@@ -444,6 +444,49 @@ fn completion_checks_a_workspace_in_an_unrecorded_worktree() {
         fixture.path(),
         None,
     );
+    let session = journal.path().parent().unwrap().to_path_buf();
+    drop(journal);
+    assert!(journal::read_session_checkout(&session).unwrap().is_none());
+    fixture
+        .state
+        .handle(Request::SetSessionCompleted {
+            id,
+            completed: CompletionState::Completed,
+        })
+        .unwrap();
+    assert_eq!(
+        journal::read_session_completed(&session).unwrap(),
+        CompletionState::Completed
+    );
+}
+
+#[test]
+fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
+    let fixture = Fixture::new();
+    let worktree = fixture.host.join(".worktrees/feature");
+    git(
+        &fixture.host,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(worktree.join("feature"), "one\n").unwrap();
+    SystemGit.commit_all(&worktree, "feature one").unwrap();
+    let session = fixture.state.stored_summary(&fixture.id).unwrap();
+
+    let (mut journal, id) = create_session(
+        fixture.state.store_root(),
+        &session.workspace_id,
+        &fixture.host,
+        None,
+    );
+    journal
+        .record_agent_line(&serde_json::json!({ "result": { "cwd": worktree } }).to_string())
+        .unwrap();
     let session = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
     assert!(journal::read_session_checkout(&session).unwrap().is_none());
@@ -459,10 +502,7 @@ fn completion_checks_a_workspace_in_an_unrecorded_worktree() {
         journal::read_session_completed(&session).unwrap(),
         CompletionState::Active
     );
-    git(
-        &fixture.host,
-        &["merge", "--ff-only", &fixture.checkout.branch],
-    );
+    git(&fixture.host, &["merge", "--ff-only", "feature"]);
     fixture
         .state
         .handle(Request::SetSessionCompleted {
@@ -568,18 +608,32 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
 #[test]
 fn completion_counts_active_interactions_in_an_unrecorded_worktree() {
     let fixture = Fixture::new();
-    fixture.feature();
-    let workspace =
-        crate::workspace::create(fixture.state.store_root(), fixture.path(), None).unwrap();
+    let worktree = fixture.host.join(".worktrees/feature");
+    git(
+        &fixture.host,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(worktree.join("feature"), "one\n").unwrap();
+    SystemGit.commit_all(&worktree, "feature one").unwrap();
+    let session = fixture.state.stored_summary(&fixture.id).unwrap();
 
     let mut ids = Vec::new();
     for _ in 0..2 {
-        let (journal, id) = create_session(
+        let (mut journal, id) = create_session(
             fixture.state.store_root(),
-            &workspace.id,
-            fixture.path(),
+            &session.workspace_id,
+            &fixture.host,
             None,
         );
+        journal
+            .record_agent_line(&serde_json::json!({ "result": { "cwd": worktree } }).to_string())
+            .unwrap();
         assert!(
             journal::read_session_checkout(journal.path().parent().unwrap())
                 .unwrap()

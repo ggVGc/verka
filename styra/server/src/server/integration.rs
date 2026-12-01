@@ -32,8 +32,10 @@ impl ServerState {
     ) -> Result<Option<crate::worktree::Checkout>> {
         let id = &session.id;
         let mut checkout = self.session_checkout(&session.path, &session.workspace_id, id)?;
-        // A Workspace can itself be a linked worktree, or the agent can move
-        // into one. Neither requires a Styra-created checkout record.
+        // The agent can move into a linked worktree without a Styra-created
+        // checkout record. A Workspace can itself be a linked worktree too, but
+        // its branch is the operator's own rather than the interaction's work,
+        // so working there leaves nothing for the interaction to integrate.
         let directory = self.session_working_directory(session)?;
         if let Some(directory) = directory.filter(|directory| directory.exists()) {
             if let Some(repository) = self.inner.git.discover(&directory)? {
@@ -41,7 +43,15 @@ impl ServerState {
                     .common_dir
                     .parent()
                     .context("the repository has no main checkout")?;
+                let workspace =
+                    crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+                let workspace_root = self
+                    .inner
+                    .git
+                    .discover(&workspace.host_path)?
+                    .map(|workspace| workspace.root);
                 if repository.root != main
+                    && workspace_root.as_ref() != Some(&repository.root)
                     && checkout
                         .as_ref()
                         .and_then(|checkout| checkout.path.as_ref())
