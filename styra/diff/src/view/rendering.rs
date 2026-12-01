@@ -224,7 +224,13 @@ pub fn render(frame: &mut Frame, view: &CheckoutDiffView<'_>, area: Rect) -> Che
     let block = view
         .chrome
         .as_ref()
-        .map(styra_ui::chrome::focused_interaction_block)
+        .map(|chrome| {
+            if view.status_in_title {
+                styra_ui::chrome::focused_interaction_status_block(chrome)
+            } else {
+                styra_ui::chrome::focused_interaction_block(chrome)
+            }
+        })
         .unwrap_or_else(|| view.block.clone());
     let inner = block.inner(area);
     frame.render_widget(block, area);

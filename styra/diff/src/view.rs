@@ -25,6 +25,10 @@ pub struct CheckoutDiffView<'a> {
     #[cfg(feature = "renderer")]
     pub block: Block<'a>,
     pub chrome: Option<styra_ui::chrome::PanelChrome>,
+    /// Whether the host's title also says the interaction's state, as it
+    /// does while the view covers the log, whose footer would otherwise say
+    /// it.
+    pub status_in_title: bool,
     pub intro_message: Option<styra_ui::preview::MessageView<'a>>,
     pub conversation_data: Option<styra_ui::picker::ConversationView<'a>>,
     /// Root of the working tree that was diffed.
@@ -157,6 +161,7 @@ impl Default for CheckoutDiffView<'_> {
             #[cfg(feature = "renderer")]
             block: ratatui::widgets::Block::bordered(),
             chrome: None,
+            status_in_title: false,
             intro_message: None,
             conversation_data: None,
             commits: None,

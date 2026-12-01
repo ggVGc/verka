@@ -180,6 +180,9 @@ fn shown_diff(app: &App) -> Option<styra_diff::CheckoutDiffView<'_>> {
         ),
     ];
     view.files_below = app.diff_files_below;
+    // Over the log, whose footer it hides, the title says how the
+    // interaction is doing.
+    view.status_in_title = app.diff_maximized;
     if !turn && app.diff_turn_highlight {
         view.highlight_diff = app
             .turn_diff

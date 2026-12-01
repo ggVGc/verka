@@ -62,6 +62,32 @@ fn a_branched_interaction_names_its_parent_after_its_title() {
     );
 }
 
+/// Covering the footer that says the interaction's state, a view's title
+/// says it instead, between where the interaction is and the view's name.
+#[test]
+fn a_status_block_says_the_state_before_the_suffix() {
+    let area = Rect::new(0, 0, 80, 3);
+    let mut buffer = Buffer::empty(area);
+    let mut chrome = chrome(Some("payments"));
+    chrome.session = Some("Fix retries".into());
+    chrome.elapsed = Some("3s".into());
+    chrome.suffix = Some("diff".into());
+    focused_interaction_status_block(&chrome).render(area, &mut buffer);
+    let top: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
+    assert!(
+        top.starts_with("┏ payments · Fix retries · ● idle 3s · diff ━"),
+        "{top}"
+    );
+    assert_eq!(buffer[(28, 0)].fg, theme::SUCCESS);
+
+    focused_interaction_block(&chrome).render(area, &mut buffer);
+    let top: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
+    assert!(
+        top.starts_with("┏ payments · Fix retries · diff ━"),
+        "{top}"
+    );
+}
+
 /// A linked worktree is named as the interactions list names it, with
 /// the branch its work goes into.
 #[test]

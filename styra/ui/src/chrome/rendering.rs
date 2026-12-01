@@ -87,14 +87,20 @@ pub(crate) fn selected_row_edge(frame: &mut Frame, x: u16, rows: Range<u16>) {
 
 /// Mark the panel that owns the keyboard with the grid's thick selection border.
 pub fn focused_panel_block(chrome: &PanelChrome) -> Block<'static> {
-    focused(titled_block(chrome, true), chrome)
+    focused(titled_block(chrome, true, true), chrome)
 }
 
 /// The main interaction view's [`focused_panel_block`], whose agent, model,
 /// effort and state ride the footer instead — see [`status_spans`] and
 /// [`launch_spans`].
 pub fn focused_interaction_block(chrome: &PanelChrome) -> Block<'static> {
-    focused(titled_block(chrome, false), chrome)
+    focused(titled_block(chrome, false, false), chrome)
+}
+
+/// A [`focused_interaction_block`] that also says the interaction's state,
+/// for a view that covers the footer which would otherwise say it.
+pub fn focused_interaction_status_block(chrome: &PanelChrome) -> Block<'static> {
+    focused(titled_block(chrome, false, true), chrome)
 }
 
 fn focused(block: Block<'static>, chrome: &PanelChrome) -> Block<'static> {
@@ -158,12 +164,12 @@ pub fn launch_spans(chrome: &PanelChrome) -> Vec<Span<'static>> {
 }
 
 pub fn panel_block(chrome: &PanelChrome) -> Block<'static> {
-    titled_block(chrome, true)
+    titled_block(chrome, true, true)
 }
 
-/// A panel block titled with where the interaction is, and with what it runs
-/// with and its state when `launch_and_status`.
-fn titled_block(chrome: &PanelChrome, launch_and_status: bool) -> Block<'static> {
+/// A panel block titled with where the interaction is, with what it runs
+/// with when `launch`, and with its state when `status`.
+fn titled_block(chrome: &PanelChrome, launch: bool, status: bool) -> Block<'static> {
     let text = Style::default().fg(theme::MUTED_TEXT);
     let mut spans = vec![Span::raw(" ")];
     if let Some(workspace) = &chrome.workspace {
@@ -211,9 +217,11 @@ fn titled_block(chrome: &PanelChrome, launch_and_status: bool) -> Block<'static>
         ));
         spans.push(Span::styled(" · ", text));
     }
-    if launch_and_status {
+    if launch {
         spans.extend(launch_spans(chrome));
         spans.push(Span::styled(" · ", text));
+    }
+    if status {
         spans.extend(status_spans(chrome));
     } else if spans.len() > 1 {
         // Drop the separator left after the last place.
