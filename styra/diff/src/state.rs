@@ -106,6 +106,11 @@ pub(crate) enum Action {
     Down,
     /// The previous file in the per-file view; otherwise a line up.
     Up,
+    /// The next file: selected in the per-file view, otherwise scrolled to;
+    /// in line selection the cursor goes to its first change.
+    NextFile,
+    /// The previous file, as [`Action::NextFile`].
+    PreviousFile,
     /// Five files on. Per-file view only.
     FilesDown,
     /// Five files back. Per-file view only.
@@ -712,6 +717,8 @@ impl CheckoutDiff {
             Action::ScrollUp if lines => self.move_cursor_over(-1, false),
             Action::HalfPageDown if lines => self.move_cursor(self.scroll.half_page() as isize),
             Action::HalfPageUp if lines => self.move_cursor(-(self.scroll.half_page() as isize)),
+            Action::NextFile => self.step_file(true),
+            Action::PreviousFile => self.step_file(false),
             Action::FilesDown if lines => self.move_to_block(true),
             Action::FilesUp if lines => self.move_to_block(false),
             Action::First if lines => self.move_cursor(isize::MIN),
@@ -1010,6 +1017,72 @@ impl CheckoutDiff {
         if let Some((row, line)) = target {
             self.line_cursor = Some(line);
             self.scroll.reveal(u16::try_from(row).unwrap_or(u16::MAX));
+        }
+    }
+
+    /// Go to the next file, or when `down` is false the previous one. The
+    /// per-file view selects it; the combined diff scrolls its header, rule
+    /// and all, to the top, or from inside a file back to its own. In line
+    /// selection the cursor goes to the file's first change instead.
+    fn step_file(&mut self, down: bool) {
+        let lines = self.line_cursor.is_some();
+        if self.per_file {
+            let selected = self.selected_file;
+            self.select_file(down, 1);
+            if lines && self.selected_file != selected {
+                self.line_cursor = Some(0);
+                self.move_cursor(0);
+            }
+            return;
+        }
+        let Ok(text) = self.diff.as_deref() else {
+            return;
+        };
+        let (hidden, side) = (self.hidden(), self.rendered_side);
+        let rows = crate::split::source_rows(text, hidden, side, false);
+        let changed = changed_lines(text);
+        // Each file's header row — from the rule along its top, where there
+        // is one — or in line selection its first change's, and the line on
+        // it.
+        let targets: Vec<(usize, usize)> = file_starts(text)
+            .into_iter()
+            .filter_map(|(start, file)| {
+                let end = start + file.patch.lines().count();
+                rows.iter()
+                    .enumerate()
+                    .find_map(|(row, shown)| match shown {
+                        Row::Line(line)
+                            if (start..end).contains(line)
+                                && (!lines || changed.get(*line).copied().unwrap_or(false)) =>
+                        {
+                            Some((row, *line))
+                        }
+                        _ => None,
+                    })
+            })
+            .map(|(row, line)| match row.checked_sub(1) {
+                Some(above) if !lines && rows[above] == Row::RuleAbove => (above, line),
+                _ => (row, line),
+            })
+            .collect();
+        let at = match self.line_cursor {
+            Some(cursor) => crate::split::row_of(text, hidden, side, false, cursor),
+            None => usize::from(self.scroll.clamped()),
+        };
+        let target = if down {
+            targets.into_iter().find(|&(row, _)| row > at)
+        } else {
+            targets.into_iter().rfind(|&(row, _)| row < at)
+        };
+        let Some((row, line)) = target else {
+            return;
+        };
+        let row = u16::try_from(row).unwrap_or(u16::MAX);
+        if lines {
+            self.line_cursor = Some(line);
+            self.scroll.reveal(row);
+        } else {
+            self.scroll.offset = row;
         }
     }
 

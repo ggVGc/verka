@@ -30,6 +30,8 @@ enum Command {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Binding {
     codes: &'static [KeyCode],
+    /// Ctrl, for a row held with it; otherwise none.
+    modifiers: KeyModifiers,
     pub label: &'static str,
     pub description: &'static str,
     command: Command,
@@ -43,9 +45,23 @@ const fn bind(
 ) -> Binding {
     Binding {
         codes,
+        modifiers: KeyModifiers::NONE,
         label,
         description,
         command,
+    }
+}
+
+/// [`bind`], for keys held with ctrl.
+const fn bind_ctrl(
+    codes: &'static [KeyCode],
+    label: &'static str,
+    description: &'static str,
+    command: Command,
+) -> Binding {
+    Binding {
+        modifiers: KeyModifiers::CONTROL,
+        ..bind(codes, label, description, command)
     }
 }
 
@@ -215,6 +231,18 @@ pub const BINDINGS: &[Binding] = &[
         "previous file (per-file view), or scroll up",
         Command::View(Action::Up),
     ),
+    bind_ctrl(
+        &[KeyCode::Char('j')],
+        "ctrl-j",
+        "next file, its first change in line selection",
+        Command::View(Action::NextFile),
+    ),
+    bind_ctrl(
+        &[KeyCode::Char('k')],
+        "ctrl-k",
+        "previous file, its first change in line selection",
+        Command::View(Action::PreviousFile),
+    ),
     bind(
         &[KeyCode::Char('J')],
         "J",
@@ -328,10 +356,14 @@ impl CheckoutDiff {
             return Outcome::Handled;
         }
         // Shift is not checked: a capital already arrives as its own
-        // character.
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        // character. Keys held with ctrl go to the view itself, past nothing
+        // drawn over it or holding the keys.
+        let modifiers = key.modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if !modifiers.is_empty()
+            && (modifiers != KeyModifiers::CONTROL
+                || self.help.is_some()
+                || self.report_page.is_some()
+                || (self.commits.open && self.commits.focused))
         {
             return Outcome::Ignored;
         }
@@ -440,7 +472,7 @@ impl CheckoutDiff {
         }
         let Some(binding) = BINDINGS
             .iter()
-            .find(|binding| binding.codes.contains(&key.code))
+            .find(|binding| binding.modifiers == modifiers && binding.codes.contains(&key.code))
         else {
             return Outcome::Ignored;
         };

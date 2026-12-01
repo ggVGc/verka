@@ -272,8 +272,77 @@ fn line_selection_moves_through_changes_only() {
     keys(KeyCode::Char('j'), 4, "+b");
     keys(KeyCode::Down, 5, "the second hunk's cut");
     keys(KeyCode::Char('k'), 4, "back to +b");
-    let control = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
-    assert_eq!(diff.handle_key(control), Outcome::Ignored);
+    let alt = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::ALT);
+    assert_eq!(diff.handle_key(alt), Outcome::Ignored);
+    assert_eq!(diff.line_cursor, Some(4));
+}
+
+fn ctrl(diff: &mut CheckoutDiff, key: char) -> Outcome {
+    diff.handle_key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL))
+}
+
+/// Ctrl-j and ctrl-k go to the next and previous file: in the combined
+/// diff its header scrolled to the top, from inside a file back to its own
+/// first; in line selection the cursor to its first change; in the
+/// per-file view the file selected.
+#[test]
+fn ctrl_j_and_k_go_between_files() {
+    let mut diff = diff();
+    // Lines: a.txt's header 0, hunk 1, " x" 2, "-a" 3, "+b" 4, q.txt's
+    // header 5, hunk 6, " y" 7, "+d" 8, r.txt's header 9, hunk 10, "-e" 11.
+    // Rows add a rule below each header and above each one after the first:
+    // q.txt's rule above is row 6 and r.txt's row 12.
+    diff.diff = Ok("diff --git a/a.txt b/a.txt\n@@ -1,2 +1,2 @@\n x\n-a\n+b\n\
+             diff --git a/q.txt b/q.txt\n@@ -1 +1,2 @@\n y\n+d\n\
+             diff --git a/r.txt b/r.txt\n@@ -1 +0,0 @@\n-e\n"
+        .into());
+    diff.scroll.note_limit(u16::MAX);
+    diff.scroll.note_viewport(40);
+    let scrolled = |diff: &mut CheckoutDiff, key, expected: u16, why: &str| {
+        assert_eq!(ctrl(diff, key), Outcome::Handled);
+        assert_eq!(diff.scroll.offset, expected, "ctrl-{key}: {why}");
+    };
+    scrolled(&mut diff, 'j', 6, "q.txt's header");
+    scrolled(&mut diff, 'j', 12, "r.txt's header");
+    scrolled(&mut diff, 'j', 12, "no file further down");
+    scrolled(&mut diff, 'k', 6, "q.txt's header");
+    scrolled(&mut diff, 'k', 0, "a.txt's header");
+    scrolled(&mut diff, 'k', 0, "no file further up");
+    diff.scroll.offset = 9;
+    scrolled(&mut diff, 'k', 6, "from inside q.txt, its own header");
+
+    diff.scroll.offset = 0;
+    press(&mut diff, KeyCode::Enter);
+    let keys = |diff: &mut CheckoutDiff, key, expected: usize, why: &str| {
+        assert_eq!(ctrl(diff, key), Outcome::Handled);
+        assert_eq!(diff.line_cursor, Some(expected), "ctrl-{key}: {why}");
+    };
+    keys(&mut diff, 'j', 8, "q.txt's +d, over its header and \" y\"");
+    keys(&mut diff, 'j', 11, "r.txt's -e");
+    keys(&mut diff, 'j', 11, "no file further down");
+    keys(&mut diff, 'k', 8, "q.txt's first change");
+    keys(&mut diff, 'k', 3, "a.txt's first change");
+    keys(&mut diff, 'k', 3, "no file further up");
+    press(&mut diff, KeyCode::Char('j'));
+    keys(&mut diff, 'k', 3, "from +b, a.txt's own first change");
+
+    press(&mut diff, KeyCode::Esc);
+    press(&mut diff, KeyCode::Char('l'));
+    assert_eq!(diff.selected_file, 0);
+    assert_eq!(ctrl(&mut diff, 'j'), Outcome::Handled);
+    assert_eq!(diff.selected_file, 1);
+    press(&mut diff, KeyCode::Enter);
+    assert_eq!(ctrl(&mut diff, 'j'), Outcome::Handled);
+    assert_eq!(diff.selected_file, 2);
+    assert_eq!(diff.line_cursor, Some(2), "r.txt's -e, its first change");
+    assert_eq!(ctrl(&mut diff, 'k'), Outcome::Handled);
+    assert_eq!(diff.selected_file, 1);
+    assert_eq!(diff.line_cursor, Some(3), "q.txt's +d");
+
+    // Not past the legend drawn over the view.
+    press(&mut diff, KeyCode::Char('?'));
+    assert_eq!(ctrl(&mut diff, 'k'), Outcome::Ignored);
+    assert_eq!(diff.selected_file, 1);
 }
 
 /// In line selection `p` shows the whole file the cursor is in beside the
@@ -345,7 +414,10 @@ fn p_previews_the_cursors_file_with_its_line_marked() {
 /// A key answers to one command, so the table cannot shadow a row.
 #[test]
 fn no_key_is_bound_twice() {
-    let codes: Vec<_> = BINDINGS.iter().flat_map(|binding| binding.codes).collect();
+    let codes: Vec<_> = BINDINGS
+        .iter()
+        .flat_map(|binding| binding.codes.iter().map(|code| (code, binding.modifiers)))
+        .collect();
     for (index, code) in codes.iter().enumerate() {
         assert!(!codes[index + 1..].contains(code), "{code:?} bound twice");
     }
