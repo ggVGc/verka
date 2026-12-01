@@ -96,3 +96,34 @@ diff --git a/gone.rs b/gone.rs
         ]
     );
 }
+
+#[test]
+fn preview_line_changes_pair_replacements_and_anchor_deletions() {
+    use styra_ui::files::LineChange::{Added, Modified, Removed};
+    let patch =
+        "--- a/f\n+++ b/f\n@@ -1,5 +1,5 @@\n same\n-old\n+new\n+extra\n same\n-gone\n tail\n";
+    assert_eq!(
+        line_changes(patch, 5),
+        vec![None, Some(Modified), Some(Added), None, Some(Removed)]
+    );
+    // Zero-sized ranges name the line before the deletion, including at BOF.
+    assert_eq!(
+        line_changes("@@ -1 +0,0 @@\n-gone\n", 2),
+        vec![Some(Removed), None]
+    );
+    assert_eq!(
+        line_changes("@@ -3 +2,0 @@\n-gone\n", 2),
+        vec![None, Some(Removed)]
+    );
+    assert!(line_changes("@@ -1 +0,0 @@\n-gone\n", 0).is_empty());
+}
+
+#[test]
+fn preview_line_changes_keep_hunk_positions_and_no_newline_annotations() {
+    use styra_ui::files::LineChange::{Added, Modified};
+    let patch = "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n@@ -4,0 +5,2 @@\n+first\n+second\n";
+    assert_eq!(
+        line_changes(patch, 6),
+        vec![Some(Modified), None, None, None, Some(Added), Some(Added)]
+    );
+}

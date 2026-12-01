@@ -627,6 +627,10 @@ impl CheckoutDiff {
             .as_ref()
             .filter(|file| file.path == path)?;
         Some(crate::view::FilePreview {
+            patch: crate::files::file_diffs(self.shown_text()?)
+                .into_iter()
+                .find(|file| file.path == path)?
+                .patch,
             path: &file.path,
             content: match &file.content {
                 Ok(content) if content.is_empty() => FileContent::Empty,

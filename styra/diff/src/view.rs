@@ -118,6 +118,8 @@ pub struct CheckoutDiffView<'a> {
 
 /// A file shown whole beside the diff.
 pub struct FilePreview<'a> {
+    /// The selected comparison's patch for this file.
+    pub patch: &'a str,
     /// Its path in the diff, which names it.
     pub path: &'a str,
     pub content: FileContent<'a>,

@@ -112,6 +112,28 @@ pub fn render_content(
     requested_scroll: u16,
     area: Rect,
 ) -> crate::preview::PreviewFeedback {
+    render_content_with_changes(
+        frame,
+        title,
+        content,
+        marked_line,
+        &[],
+        requested_scroll,
+        area,
+    )
+}
+
+/// Draw source line numbers with the diff's change colors. Changes are
+/// indexed by source line, independently of wrapping and scrolling.
+pub fn render_content_with_changes(
+    frame: &mut Frame,
+    title: Option<&str>,
+    content: FileContent<'_>,
+    marked_line: Option<u32>,
+    changes: &[Option<LineChange>],
+    requested_scroll: u16,
+    area: Rect,
+) -> crate::preview::PreviewFeedback {
     let (title, text) = match content {
         FileContent::None => (
             " file preview ".into(),
@@ -138,8 +160,10 @@ pub fn render_content(
                             .map(|line| Line::from(line.to_owned()))
                             .collect()
                     });
-            if let Some(marked) = marked_line {
-                let marked_index = usize::try_from(marked.saturating_sub(1)).unwrap_or(usize::MAX);
+            if marked_line.is_some() || !changes.is_empty() {
+                let marked_index = marked_line
+                    .and_then(|marked| usize::try_from(marked.saturating_sub(1)).ok())
+                    .unwrap_or(usize::MAX);
                 lines = lines
                     .into_iter()
                     .enumerate()
@@ -150,14 +174,30 @@ pub fn render_content(
                         } else {
                             Style::default()
                         };
-                        let mut spans = vec![Span::styled(
-                            format!("{}{:>5} │ ", if selected { "▶" } else { " " }, index + 1),
-                            style.fg(if selected {
-                                theme::SELECTION_MARKER
-                            } else {
-                                theme::MUTED_TEXT
-                            }),
-                        )];
+                        let marker_color = if selected {
+                            theme::SELECTION_MARKER
+                        } else {
+                            theme::MUTED_TEXT
+                        };
+                        // Match the main diff signs' terminal intensity too:
+                        // additions are bold, removals are bold and dimmed.
+                        let number_style = match changes.get(index).copied().flatten() {
+                            Some(LineChange::Added) => {
+                                style.fg(theme::SUCCESS).add_modifier(Modifier::BOLD)
+                            }
+                            Some(LineChange::Modified) => {
+                                style.fg(theme::DIFF_MODIFIED_LINE_NUMBER)
+                            }
+                            Some(LineChange::Removed) => style
+                                .fg(theme::ERROR)
+                                .add_modifier(Modifier::BOLD | Modifier::DIM),
+                            None => style.fg(marker_color),
+                        };
+                        let mut spans = vec![
+                            Span::styled(if selected { "▶" } else { " " }, style.fg(marker_color)),
+                            Span::styled(format!("{:>5}", index + 1), number_style),
+                            Span::styled(" │ ", style.fg(marker_color)),
+                        ];
                         spans.extend(line.spans);
                         Line::from(spans).style(line.style.patch(style))
                     })

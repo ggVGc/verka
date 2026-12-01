@@ -237,3 +237,68 @@ pub fn filtered_file_diffs<'a>(text: &'a str, query: Option<&str>) -> Vec<(usize
 
 #[cfg(test)]
 mod tests;
+
+/// Changes in the new file, including a surviving-line marker for deletions.
+/// Pair replacements within each contiguous edit block; excess additions
+/// remain green, and excess removals mark the next surviving line red.
+pub(crate) fn line_changes(
+    patch: &str,
+    line_count: usize,
+) -> Vec<Option<styra_ui::files::LineChange>> {
+    use styra_ui::files::LineChange;
+    let mut changes = vec![None; line_count];
+    let mut next = None;
+    let mut removed = 0usize;
+    let mut added = Vec::new();
+    let flush = |changes: &mut Vec<Option<LineChange>>,
+                 removed: &mut usize,
+                 added: &mut Vec<usize>,
+                 next: Option<usize>| {
+        for (index, &line) in added.iter().enumerate() {
+            if let Some(change) = changes.get_mut(line.saturating_sub(1)) {
+                *change = Some(if index < *removed {
+                    LineChange::Modified
+                } else {
+                    LineChange::Added
+                });
+            }
+        }
+        if *removed > added.len() && !changes.is_empty() {
+            let index = next.unwrap_or(1).saturating_sub(1).min(changes.len() - 1);
+            // At EOF the anchor can be an added/replaced line: keep its color.
+            changes[index].get_or_insert(LineChange::Removed);
+        }
+        *removed = 0;
+        added.clear();
+    };
+    for line in patch.lines() {
+        if line.starts_with("@@") {
+            flush(&mut changes, &mut removed, &mut added, next);
+            next = line.split_whitespace().find_map(|part| {
+                let range = part.strip_prefix('+')?;
+                let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+                let start = start.parse::<usize>().ok()?;
+                Some(if count == "0" { start + 1 } else { start })
+            });
+        } else if let Some(number) = next {
+            match line.as_bytes().first() {
+                Some(b'-') => removed += 1,
+                Some(b'+') => {
+                    added.push(number);
+                    next = Some(number + 1);
+                }
+                Some(b' ') => {
+                    flush(&mut changes, &mut removed, &mut added, next);
+                    next = Some(number + 1);
+                }
+                Some(b'\\') => {} // No-newline annotation does not split edits.
+                _ => {
+                    flush(&mut changes, &mut removed, &mut added, next);
+                    next = None;
+                }
+            }
+        }
+    }
+    flush(&mut changes, &mut removed, &mut added, next);
+    changes
+}

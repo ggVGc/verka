@@ -2495,3 +2495,91 @@ fn the_commit_lists_outline_shows_whether_the_list_has_the_keys() {
     );
     assert_eq!(buffer[(3, 1)].symbol(), "A");
 }
+
+#[test]
+fn whole_file_preview_handles_source_and_small_areas() {
+    for (path, content) in [
+        ("rendering.rs", include_str!("../rendering.rs")),
+        ("files.rs", include_str!("../../files.rs")),
+        ("Cargo.toml", include_str!("../../../Cargo.toml")),
+    ] {
+        for (width, height) in [(0, 0), (1, 1), (2, 2), (10, 5), (80, 24)] {
+            draw_frame(width, height, |frame| {
+                render_file_preview(
+                    frame,
+                    &FilePreview {
+                        path,
+                        patch: "@@ -1 +1 @@\n-old\n+new\n",
+                        content: styra_ui::files::FileContent::Ready(content),
+                        line: Some(100),
+                    },
+                    frame.area(),
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn opening_preview_handles_small_diff_layouts() {
+    for width in [0, 1, 2, 10, 40, 80, 120, 160] {
+        for height in [0, 1, 2, 5, 24] {
+            for per_file in [false, true] {
+                draw_frame(width, height, |frame| {
+                    let mut view = CheckoutDiffView::unread(Block::bordered());
+                    view.diff = Ok(DIFF);
+                    view.per_file = per_file;
+                    view.thumbnail = true;
+                    view.line_cursor = Some(6);
+                    view.file_preview = Some(FilePreview {
+                        path: "src/a.rs",
+                        patch: DIFF,
+                        content: styra_ui::files::FileContent::Ready(
+                            "fn a() {}\nfn c() {}\nfn d() {}\n",
+                        ),
+                        line: Some(2),
+                    });
+                    render(frame, &view, frame.area());
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn whole_file_preview_colors_numbers_and_preserves_cursor_and_code() {
+    let patch = "@@ -1,5 +1,5 @@\n same\n-old\n+new\n+extra\n same\n-gone\n tail\n";
+    let buffer = draw_frame(40, 10, |frame| {
+        render_file_preview(
+            frame,
+            &FilePreview {
+                path: "file.txt",
+                patch,
+                content: styra_ui::files::FileContent::Ready("same\nnew\nextra\nsame\ntail\n"),
+                line: Some(2),
+            },
+            frame.area(),
+        );
+    });
+    assert_eq!(buffer[(6, 1)].fg, theme::MUTED_TEXT);
+    assert_eq!(buffer[(6, 2)].fg, theme::DIFF_MODIFIED_LINE_NUMBER);
+    assert_eq!(buffer[(6, 3)].fg, theme::SUCCESS);
+    assert_eq!(buffer[(6, 5)].fg, theme::ERROR);
+    let main_diff = styra_ui::diff::diff_block_lines(patch, Some("file.txt"), false);
+    for (sign, row) in [("+", 3), ("-", 5)] {
+        let sign_style = main_diff
+            .iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.content == sign)
+            .unwrap()
+            .style;
+        let number = &buffer[(6, row)];
+        assert_eq!(Some(number.fg), sign_style.fg);
+        assert_eq!(number.modifier, sign_style.add_modifier);
+    }
+
+    assert_eq!(buffer[(1, 2)].symbol(), "▶");
+    assert_eq!(buffer[(1, 2)].fg, theme::SELECTION_MARKER);
+    assert_eq!(buffer[(6, 2)].bg, theme::SELECTION_BACKGROUND);
+    assert_ne!(buffer[(10, 2)].fg, theme::DIFF_MODIFIED_LINE_NUMBER);
+}

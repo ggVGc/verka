@@ -1047,11 +1047,17 @@ fn render_file_preview(frame: &mut Frame, file: &FilePreview<'_>, area: Rect) {
         }
         _ => 0,
     };
-    styra_ui::files::render_content(
+    let line_count = match file.content {
+        styra_ui::files::FileContent::Ready(content) => content.lines().count(),
+        _ => 0,
+    };
+    let changes = crate::files::line_changes(file.patch, line_count);
+    styra_ui::files::render_content_with_changes(
         frame,
         Some(file.path),
         file.content,
         file.line,
+        &changes,
         scroll,
         area,
     );

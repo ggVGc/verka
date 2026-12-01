@@ -17,6 +17,15 @@ pub enum FileContent<'a> {
     Failed(&'a str),
 }
 
+/// A source line's relationship to the file's comparison baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineChange {
+    Added,
+    Modified,
+    /// The surviving line immediately after a deletion (or the last line).
+    Removed,
+}
+
 #[cfg(feature = "renderer")]
 pub use rendering::*;
 
