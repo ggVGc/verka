@@ -148,10 +148,7 @@ fn pending_app(
     // A blank screen starts at the Workspace root, having no interaction that
     // could have moved somewhere else.
     app.workspace.enter(workspace.host_path.clone());
-    app.workspace_branch = workspace
-        .git_repository
-        .as_deref()
-        .and_then(styra_diff::git::branch);
+    app.workspace_branch = app.workspace.checkout_branch();
     app
 }
 

@@ -69,6 +69,16 @@ impl Location {
         self.last_accessed_at_ms = Some(workspace.last_accessed_at_ms);
     }
 
+    /// The branch the Workspace's own checkout is on: its associated Git
+    /// checkout, or else its host directory, which can be one without the
+    /// association ever having been made. Runs `git`, so read it once.
+    pub fn checkout_branch(&self) -> Option<String> {
+        self.git_repository
+            .as_deref()
+            .or(self.host_path.as_deref())
+            .and_then(styra_diff::git::branch)
+    }
+
     /// Where the server parks this Workspace's linked worktrees, once the
     /// server has said where the Workspace is stored.
     pub fn worktrees_path(&self) -> Option<PathBuf> {

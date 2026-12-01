@@ -108,11 +108,12 @@ impl BranchPicker {
 
     /// A comparison preference belonging to the interaction `id`,
     /// independent of its integration target. The first row restores the
-    /// automatic baseline.
+    /// automatic baseline, and `workspace` is listed right below it as for a
+    /// base.
     ///
     /// With an empty `id` it is instead a choice for the new interaction not
     /// yet started, kept only by the diff it opens; its first row is then
-    /// `HEAD`, and `workspace` is listed right below it as for a base.
+    /// `HEAD`.
     pub fn compare(id: String, workspace: Option<&str>, branches: Vec<String>) -> Self {
         let first = if id.is_empty() {
             "HEAD (uncommitted changes only)"

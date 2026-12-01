@@ -84,3 +84,23 @@ fn without_a_workspace_both_questions_fall_back_to_this_directory() {
     assert_eq!(location.root_or_current_directory(), current);
     assert_eq!(location.working_directory_or_current(), current);
 }
+
+/// A Workspace whose directory is a checkout names its branch even when no
+/// Git checkout was ever associated with it.
+#[test]
+fn the_checkout_branch_falls_back_to_the_host_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(temp.path())
+        .args(["init", "-q", "-b", "trunk"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mut location = Location::default();
+    location.show(&workspace("w-1", None, temp.path().to_str().unwrap()));
+    assert_eq!(location.checkout_branch().as_deref(), Some("trunk"));
+
+    location.git_repository = Some(temp.path().join("not-a-checkout"));
+    assert_eq!(location.checkout_branch(), None);
+}

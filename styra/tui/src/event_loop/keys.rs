@@ -556,7 +556,7 @@ impl Loop<'_> {
                 Ok(branches) => {
                     app.branch_picker = Some(BranchPicker::compare(
                         app.session_id.clone(),
-                        None,
+                        app.workspace.checkout_branch().as_deref(),
                         branches,
                     ))
                 }
