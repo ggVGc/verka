@@ -3,13 +3,7 @@ resolver = "2"
 members = [
     "driva",
     "genta",
-    "linka",
-    "linka-cli",
-    "linka-tui",
     "nota",
-    "orka",
-    "orka-tui",
-    "orka-web",
     "styra/cli",
     "styra/diff",
     "styra/protocol",
@@ -59,10 +53,6 @@ uuid = { version = "1", features = ["v4"] }
 
 driva = { path = "driva" }
 genta = { path = "genta" }
-linka = { path = "linka" }
-linka-cli = { path = "linka-cli" }
-linka-tui = { path = "linka-tui" }
-orka = { path = "orka" }
 nota = { path = "nota" }
 server = { path = "styra/server" }
 transcription = { path = "styra/transcription" }
