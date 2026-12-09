@@ -76,6 +76,15 @@ pub struct LinkHighlight {
     pub link: usize,
 }
 
+/// The checkout diff's part in link navigation: highlighting a link to a
+/// changed file shows that file in the diff.
+struct LinkDiff {
+    /// Where the diff stood when navigation began.
+    place: styra_diff::DiffPlace,
+    /// Whether the diff is on the highlighted link's file.
+    following: bool,
+}
+
 impl LinkDisplay {
     pub fn toggle(&mut self) {
         *self = match self {
@@ -355,6 +364,10 @@ pub struct App {
     branch_cursor: Option<(usize, usize)>,
     /// Preview visibility to restore when leaving link navigation.
     link_preview_open: Option<bool>,
+    /// While links are walked beside the checkout diff, where the diff stood
+    /// before they were, to go back to when navigation is cancelled; and
+    /// whether the diff is showing the highlighted link's file.
+    link_diff: Option<LinkDiff>,
     /// The actions offered on the highlighted link, while that menu is open.
     pub link_menu: Option<LinkMenu>,
     /// The current window's actions, searchable, while Space has them open.
@@ -667,6 +680,7 @@ impl App {
             link_highlight: None,
             branch_cursor: None,
             link_preview_open: None,
+            link_diff: None,
             link_menu: None,
             action_menu: None,
             workspace_jump: None,
@@ -1666,6 +1680,12 @@ impl App {
         if self.link_highlight.is_some() {
             self.link_preview_open.get_or_insert(self.preview.open);
             self.preview.show();
+            if self.link_diff.is_none() && self.diff_visible() && !self.diff_turn {
+                self.link_diff = self.checkout_diff.as_ref().map(|diff| LinkDiff {
+                    place: diff.place(),
+                    following: false,
+                });
+            }
         } else {
             self.clear_link_highlight();
             self.show_warning("no links or file references in the visible conversation");
@@ -1715,10 +1735,48 @@ impl App {
     /// Leave link navigation, restoring ordinary keys and preview visibility.
     pub fn clear_link_highlight(&mut self) {
         self.link_highlight = None;
+        if let (Some(link_diff), Some(diff)) = (self.link_diff.take(), self.checkout_diff.as_mut())
+        {
+            diff.restore_place(link_diff.place);
+        }
         // The offset was into the linked file, not the entry shown again now.
         self.preview.scroll.reset();
         if let Some(open) = self.link_preview_open.take() {
             self.preview.open = open;
+        }
+    }
+
+    /// Leave link navigation with the checkout diff kept on the highlighted
+    /// link's file, when it is showing it. Returns whether it was.
+    pub fn keep_link_in_diff(&mut self) -> bool {
+        if !self.link_diff.as_ref().is_some_and(|link| link.following) {
+            return false;
+        }
+        self.link_diff = None;
+        self.clear_link_highlight();
+        true
+    }
+
+    /// Show the highlighted link's file in the checkout diff, when it is one
+    /// of the diff's changed files, at the linked line when that line is in
+    /// a changed hunk. Any other link leaves the diff where it is.
+    fn follow_link_in_diff(&mut self) {
+        if self.link_diff.is_none() || !self.diff_visible() || self.diff_turn {
+            return;
+        }
+        let target = match self.highlighted_link_target() {
+            Some((_, Ok(path), line)) => Some((path, line)),
+            _ => None,
+        };
+        let following = match (target, self.checkout_diff.as_mut()) {
+            (Some((path, line)), Some(diff)) => {
+                (line.is_some() && diff.jump_to(&path, line).is_ok())
+                    || diff.jump_to(&path, None).is_ok()
+            }
+            _ => false,
+        };
+        if let Some(link_diff) = self.link_diff.as_mut() {
+            link_diff.following = following;
         }
     }
 
@@ -1894,6 +1952,7 @@ impl App {
         self.timeline.entries[highlight.entry].expanded = true;
         self.timeline.follow = false;
         self.preview.scroll.reset();
+        self.follow_link_in_diff();
         // A file link to a line opens its preview with that line in the
         // middle, from where PgUp/PgDn read the rest of the file.
         if let Some((_, Ok(_), Some(line))) = self.highlighted_link_target() {

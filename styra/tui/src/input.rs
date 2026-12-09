@@ -761,8 +761,12 @@ pub fn handle_list_key(
             }
             k if EVENTS_NEXT_LINE.matches(k) => app.select_next_line(),
             k if EVENTS_PREV_LINE.matches(k) => app.select_prev_line(),
+            // A link the diff beside is showing was being looked for there:
+            // Enter settles on it rather than opening it.
             k if k.code == KeyCode::Enter && app.link_highlight.is_some() => {
-                app.open_highlighted_link()
+                if !app.keep_link_in_diff() {
+                    app.open_highlighted_link()
+                }
             }
             k if EVENTS_LINK_MENU.matches(k) && app.link_highlight.is_some() => {
                 app.open_link_menu()

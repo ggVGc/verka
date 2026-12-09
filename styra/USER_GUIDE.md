@@ -468,6 +468,13 @@ backward through Markdown links and backticked file references (`src/app.rs:120`
 across the visible conversation, `Enter` opens the link in the configured editor (or, for an `http`/`https` address, the configured browser), `Space` opens a menu of actions to take on the link — opening it, as `Enter` does, and for a file, mounting it read-only or read-write into this interaction's sandbox (it applies when the Session next launches, and is refused while the interaction is running), and `Esc` returns `j`/`k` to normal list
 navigation.
 
+With the checkout diff open beside the log, highlighting a link to a file the
+diff changes shows that file in the diff, at the linked line when it is in a
+changed hunk; a link to any other file leaves the diff where it is. `Enter` on
+a link the diff is showing keeps the diff on that file and ends link
+navigation instead of opening the link, and `Esc` returns the diff to where it
+was when `f` was pressed.
+
 Complete `<styra:answer>` sections appear as `answer` links in the interaction.
 Select one with `f` and open it with `Enter` to show that section in the typed
 answer view, using the format requested for its turn. Older links open their

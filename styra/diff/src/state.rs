@@ -256,6 +256,21 @@ impl Default for CheckoutDiff {
     }
 }
 
+/// Where a [`CheckoutDiff`] was standing; see [`CheckoutDiff::place`].
+#[derive(Clone, Debug)]
+pub struct DiffPlace {
+    per_file: bool,
+    selected_file: usize,
+    selected_path: Option<String>,
+    scroll: u16,
+    combined_scroll: u16,
+    combined_side: bool,
+    file_tops: HashMap<String, usize>,
+    file_list_offset: usize,
+    line_cursor: Option<usize>,
+    search: Search,
+}
+
 /// A file as the preview shows it whole: its path in the diff, the commit
 /// it was read at — `None` for the working tree — and its text, or why there
 /// is none.
@@ -326,6 +341,50 @@ impl CheckoutDiff {
         self.scroll.note_limit(u16::MAX);
         self.sync_file_preview(false);
         Ok(())
+    }
+
+    /// Where the view stands — which file, how it is scrolled, the name
+    /// filter — for [`Self::restore_place`] to return to after a look
+    /// elsewhere, such as [`Self::jump_to`] following links.
+    pub fn place(&self) -> DiffPlace {
+        DiffPlace {
+            per_file: self.per_file,
+            selected_file: self.selected_file,
+            selected_path: self.selected_path(),
+            scroll: self.scroll.offset,
+            combined_scroll: self.combined_scroll.offset,
+            combined_side: self.combined_side,
+            file_tops: self.file_tops.clone(),
+            file_list_offset: self.file_list_offset,
+            line_cursor: self.line_cursor,
+            search: self.search.clone(),
+        }
+    }
+
+    /// Go back to a place [`Self::place`] took. The file is found again by
+    /// its path, in case a refresh has moved it since.
+    pub fn restore_place(&mut self, place: DiffPlace) {
+        self.per_file = place.per_file;
+        self.search = place.search;
+        self.selected_file = place
+            .selected_path
+            .and_then(|path| {
+                self.visible_files()
+                    .into_iter()
+                    .find(|(_, file)| file.path == path)
+                    .map(|(index, _)| index)
+            })
+            .unwrap_or(place.selected_file);
+        self.scroll.offset = place.scroll;
+        self.combined_scroll.offset = place.combined_scroll;
+        self.combined_side = place.combined_side;
+        self.file_tops = place.file_tops;
+        self.file_list_offset = place.file_list_offset;
+        self.line_cursor = place.line_cursor;
+        // Measured for the patch shown before; the next render measures
+        // this one, as after a jump.
+        self.scroll.note_limit(u16::MAX);
+        self.sync_file_preview(false);
     }
 
     /// Read the diff now. It is read when the view opens rather than on every

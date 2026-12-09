@@ -1644,6 +1644,58 @@ fn the_turn_command_switches_the_diff_to_the_turn_diff_and_back() {
     assert!(!app.diff_turn);
 }
 
+/// Walking links beside the checkout diff shows each linked changed file in
+/// the diff. Esc puts the diff back where it was; Enter keeps it on the
+/// file, and opens a link the diff is not showing as usual.
+#[test]
+fn link_navigation_follows_changed_files_in_the_diff() {
+    let (_root_directory, root) = tree("diff-link-follow");
+    let mut app = app_with_diffable_interaction(&root);
+    let mut diff = styra_diff::CheckoutDiff::read(DiffTarget {
+        worktree: root.clone(),
+        ..diffable_target()
+    });
+    diff.diff = Ok("diff --git a/a.txt b/a.txt\n@@ -1 +1 @@\n-a\n+b\n\
+            diff --git a/notes.txt b/notes.txt\n@@ -1 +1 @@\n-w\n+x\n"
+        .into());
+    diff.scroll.offset = 3;
+    app.checkout_diff = Some(diff);
+    app.diff_preview = true;
+    app.diff_interaction_focus = true;
+    app.push_event(styra_protocol::event::AgentEvent::AgentMessage {
+        text: "see [notes](notes.txt:1) and [summary](reports/summary.md)".into(),
+    });
+    app.select_last();
+    let shown = |app: &App| {
+        let diff = app.checkout_diff.as_ref().unwrap();
+        (diff.per_file, diff.selected_file, diff.scroll.offset)
+    };
+    let press = |app: &mut App, code| press_list_key(app, &root, KeyEvent::from(code));
+
+    run_list_action(&mut app, &root, &EVENTS_LINKS);
+    assert_eq!(shown(&app), (true, 1, 2));
+    // A file the diff does not change leaves it where it is.
+    run_list_action(&mut app, &root, &EVENTS_NEXT_LINE);
+    assert_eq!(shown(&app), (true, 1, 2));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.link_highlight.is_none());
+    assert_eq!(shown(&app), (false, 0, 3));
+
+    run_list_action(&mut app, &root, &EVENTS_LINKS);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.link_highlight.is_none());
+    assert_eq!(app.take_request(), None);
+    assert_eq!(shown(&app), (true, 1, 2));
+
+    run_list_action(&mut app, &root, &EVENTS_LINKS);
+    run_list_action(&mut app, &root, &EVENTS_NEXT_LINE);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.take_request(),
+        Some(Request::OpenPath(root.join("reports/summary.md")))
+    );
+}
+
 #[test]
 fn turn_diff_commands_move_between_operator_turns() {
     use styra_protocol::event::AgentEvent;
