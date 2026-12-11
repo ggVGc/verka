@@ -148,6 +148,12 @@ pub const BINDINGS: &[Binding] = &[
         Command::View(Action::ToggleWords),
     ),
     bind(
+        &[KeyCode::Char('W')],
+        "W",
+        "toggle line bands / only the changed lines' signs and numbers highlighted",
+        Command::View(Action::ToggleGutterOnly),
+    ),
+    bind(
         &[KeyCode::Char('L')],
         "L",
         "tint changes by the commit that made them, blending where they overlap",

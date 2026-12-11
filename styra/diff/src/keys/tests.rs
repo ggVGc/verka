@@ -168,10 +168,11 @@ fn esc_closes_once_a_filter_is_cleared() {
 #[test]
 fn view_keys_act_and_the_rest_go_to_the_host() {
     let mut diff = diff();
-    for key in ['r', 'l', 'j', 'C', 't', 'e', 'w', 'L', 'm'] {
+    for key in ['r', 'l', 'j', 'C', 't', 'e', 'w', 'W', 'L', 'm'] {
         assert_eq!(press(&mut diff, KeyCode::Char(key)), Outcome::Handled);
     }
     assert!(!diff.word_highlights);
+    assert!(diff.gutter_only);
     assert!(diff.thumbnail_hidden);
     assert!(
         matches!(diff.layers, Some(Err(_))),

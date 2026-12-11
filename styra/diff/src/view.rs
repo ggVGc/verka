@@ -80,6 +80,8 @@ pub struct CheckoutDiffView<'a> {
     pub file_list_hidden: bool,
     pub tint: Tint,
     pub word_highlights: bool,
+    /// Changes marked by their signs and line numbers, without bands.
+    pub gutter_only: bool,
     /// While changes are tinted by the commits that made them, those
     /// commits, or why they could not be read.
     pub layers: Option<Result<&'a Layers, &'a str>>,
@@ -192,6 +194,7 @@ impl Default for CheckoutDiffView<'_> {
             file_list_hidden: false,
             tint: Tint::Full,
             word_highlights: true,
+            gutter_only: false,
             layers: None,
             involved_layers: None,
             selected_file: 0,

@@ -366,3 +366,28 @@ fn an_extensionless_file_is_looked_up_by_name() {
     assert_eq!(language_of("a/b.test.ts").as_deref(), Some("typescript"));
     assert_eq!(language_of(".bashrc").as_deref(), Some(".bashrc"));
 }
+
+#[test]
+fn gutter_only_drops_bands_and_colors_numbers_as_signs() {
+    let patch = "diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n";
+    let mut lines = diff_body_lines(patch, None, false);
+    highlight_words(patch, &mut lines);
+    gutter_highlights_only(patch, &mut lines);
+    let bands = [theme::DIFF_ADDED_BACKGROUND, theme::DIFF_REMOVED_BACKGROUND];
+    for line in &lines {
+        assert!(!line.style.bg.is_some_and(|bg| bands.contains(&bg)));
+        assert!(line
+            .spans
+            .iter()
+            .all(|span| !span.style.bg.is_some_and(|bg| bands.contains(&bg))));
+    }
+    for (row, sign) in [(6, "-"), (7, "+")] {
+        let spans = &lines[row].spans;
+        assert_eq!(spans[1].content.as_ref(), sign);
+        assert_eq!(spans[0].style, spans[1].style);
+    }
+    assert_eq!(lines[7].spans[0].style.fg, Some(theme::SUCCESS));
+    // Context keeps its faded, unhinted number.
+    assert_ne!(lines[5].spans[0].style.fg, Some(theme::SUCCESS));
+    assert_eq!(text(&lines[5]), "1  same");
+}

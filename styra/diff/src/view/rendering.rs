@@ -830,6 +830,7 @@ fn render_inside(
                 shown.unwrap(),
                 view.tint,
                 view.word_highlights,
+                view.gutter_only,
                 view.layers.and_then(Result::ok),
                 body,
                 requested,
@@ -856,6 +857,7 @@ fn render_inside(
                     view.hidden(),
                     view.tint,
                     view.word_highlights,
+                    view.gutter_only,
                     view.layers.and_then(Result::ok),
                     width,
                     view.per_file,
@@ -1299,6 +1301,7 @@ fn render_report_preview(
             view.hidden(),
             view.tint,
             view.word_highlights,
+            view.gutter_only,
             view.layers.and_then(Result::ok),
             width,
             true,
@@ -1508,6 +1511,7 @@ fn render_split(
     text: &str,
     tint: Tint,
     word_highlights: bool,
+    gutter_only: bool,
     layers: Option<&Layers>,
     area: Rect,
     scroll: u16,
@@ -1519,7 +1523,7 @@ fn render_split(
     use crate::split::{aligned, Cell, SplitRow};
     let plan = aligned(text, hidden, per_file);
     let source_lines: Vec<_> = text.lines().collect();
-    let mut rendered = rendered_patch(text, tint, word_highlights, find);
+    let mut rendered = rendered_patch(text, tint, word_highlights, gutter_only, find);
     if let Some(layers) = layers {
         paint_layers(text, &mut rendered, layers);
     }
@@ -1577,9 +1581,14 @@ fn render_split(
             return;
         };
         let code = if numbered(&cell) {
-            // The unified highlighter emits its line-number gutter as the first span.
+            // The unified highlighter emits its line-number gutter as the first
+            // span; with only the gutters highlighted, its color marks the change.
+            let mut number_style = Style::default().fg(theme::INACTIVE);
             if !line.spans.is_empty() {
-                line.spans.remove(0);
+                let span = line.spans.remove(0);
+                if gutter_only {
+                    number_style = span.style;
+                }
             }
             // A hunk without a position, such as an agent's edit snippet
             // (`@@ edit @@`), counts from 0: no line is numbered that.
@@ -1590,7 +1599,7 @@ fn render_split(
             frame.render_widget(
                 Paragraph::new(Line::from(Span::styled(
                     number,
-                    Style::default().fg(theme::INACTIVE).patch(line.style),
+                    number_style.patch(line.style),
                 ))),
                 Rect::new(rect.x, rect.y, gutter, 1),
             );
@@ -2062,9 +2071,13 @@ fn rendered_patch(
     text: &str,
     tint: Tint,
     word_highlights: bool,
+    gutter_only: bool,
     find: Option<&str>,
 ) -> Vec<Line<'static>> {
     let mut lines = diff_block_lines_fading(text, None, false, tint.fade());
+    if gutter_only {
+        styra_ui::diff::gutter_highlights_only(text, &mut lines);
+    }
     if word_highlights {
         styra_ui::diff::highlight_words(text, &mut lines);
     }
@@ -2092,12 +2105,13 @@ fn patch_lines(
     hidden: Hidden,
     tint: Tint,
     word_highlights: bool,
+    gutter_only: bool,
     layers: Option<&Layers>,
     width: usize,
     per_file: bool,
     find: Option<&str>,
 ) -> Vec<Line<'static>> {
-    let mut rendered = rendered_patch(text, tint, word_highlights, find);
+    let mut rendered = rendered_patch(text, tint, word_highlights, gutter_only, find);
     let context = if hidden.context {
         crate::view::context_rows(text)
     } else {

@@ -289,7 +289,7 @@ fn overlay(line: &mut Line<'static>, source: &str, changed: &[bool], background:
     line.spans = spans;
 }
 
-fn has_line_number(line: &Line<'_>) -> bool {
+pub(super) fn has_line_number(line: &Line<'_>) -> bool {
     line.spans
         .first()
         .is_some_and(|s| s.content.trim() != "+" && s.content.trim() != "-")

@@ -444,6 +444,31 @@ pub fn fill_changed_rows(lines: &mut [Line<'static>], width: usize) {
     }
 }
 
+/// Take the added and removed bands off a complete, noncompact diff's
+/// rendered `lines`, and mark each change by its sign and line number
+/// instead, the number drawn as the sign is — as the whole-file preview
+/// marks changed lines. Word highlights, which are no band, stay.
+pub fn gutter_highlights_only(text: &str, lines: &mut [Line<'static>]) {
+    let bands = [theme::DIFF_ADDED_BACKGROUND, theme::DIFF_REMOVED_BACKGROUND];
+    for (source, line) in text.lines().zip(lines) {
+        if !is_change(source) || is_file_marker(source) {
+            continue;
+        }
+        if line.style.bg.is_some_and(|bg| bands.contains(&bg)) {
+            line.style.bg = None;
+        }
+        for span in &mut line.spans {
+            if span.style.bg.is_some_and(|bg| bands.contains(&bg)) {
+                span.style.bg = None;
+            }
+        }
+        if words::has_line_number(line) && line.spans.len() > 1 {
+            let sign = line.spans[1].style;
+            line.spans[0].style = sign;
+        }
+    }
+}
+
 /// A code line's first column: green for an addition, red for a removal, and
 /// a blank for context.
 fn sign(line: &str) -> Span<'static> {

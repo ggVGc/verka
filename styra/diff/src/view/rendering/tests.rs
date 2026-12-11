@@ -83,6 +83,7 @@ fn file_view_retains_changes_without_hunks() {
             Hidden::default(),
             Tint::Full,
             true,
+            false,
             None,
             80,
             true,
@@ -117,6 +118,7 @@ fn layers_tint_each_change_by_the_commits_that_made_it() {
             DIFF,
             Hidden::removed(hide_removed),
             Tint::Full,
+            false,
             false,
             Some(&layers),
             40,
@@ -522,6 +524,7 @@ fn hiding_removals_keeps_added_indicators_and_original_line_numbers() {
         Hidden::removed(true),
         Tint::Full,
         true,
+        false,
         None,
         80,
         false,
@@ -555,6 +558,7 @@ fn hiding_removals_keeps_added_indicators_and_original_line_numbers() {
         Hidden::default(),
         Tint::Full,
         true,
+        false,
         None,
         80,
         false,
@@ -1450,6 +1454,7 @@ fn a_new_files_mode_line_is_not_drawn() {
         Hidden::default(),
         Tint::Full,
         true,
+        false,
         None,
         40,
         false,
@@ -1490,10 +1495,20 @@ fn ultra_compact_draws_only_the_changed_lines() {
             "+end"
         ]
     );
-    let shown: Vec<_> = patch_lines(text, hidden, Tint::Full, false, None, 40, false, None)
-        .iter()
-        .map(|line| line.to_string().trim_end().to_owned())
-        .collect();
+    let shown: Vec<_> = patch_lines(
+        text,
+        hidden,
+        Tint::Full,
+        false,
+        false,
+        None,
+        40,
+        false,
+        None,
+    )
+    .iter()
+    .map(|line| line.to_string().trim_end().to_owned())
+    .collect();
     assert!(
         shown.iter().any(|line| line.starts_with("11 -old")),
         "{shown:?}"
@@ -2109,7 +2124,7 @@ fn file_headers_mark_files_added_or_removed_whole() {
     );
     let titles: Vec<Vec<(String, Color)>> = text
         .lines()
-        .zip(rendered_patch(&text, Tint::default(), false, None))
+        .zip(rendered_patch(&text, Tint::default(), false, false, None))
         .filter(|(source, _)| is_file_header(source))
         .map(|(_, line)| {
             line.spans
@@ -2582,4 +2597,33 @@ fn whole_file_preview_colors_numbers_and_preserves_cursor_and_code() {
     assert_eq!(buffer[(1, 2)].fg, theme::SELECTION_MARKER);
     assert_eq!(buffer[(6, 2)].bg, theme::SELECTION_BACKGROUND);
     assert_ne!(buffer[(10, 2)].fg, theme::DIFF_MODIFIED_LINE_NUMBER);
+}
+
+#[test]
+fn gutter_only_leaves_changed_rows_unbanded_in_both_layouts() {
+    for side_by_side in [false, true] {
+        let buffer = draw_frame(100, 12, |frame| {
+            let mut view = CheckoutDiffView::unread(Block::bordered());
+            view.diff = Ok(DIFF);
+            view.side_by_side = side_by_side;
+            view.gutter_only = true;
+            render(frame, &view, frame.area());
+        });
+        let bands = [theme::DIFF_ADDED_BACKGROUND, theme::DIFF_REMOVED_BACKGROUND];
+        assert!(
+            buffer
+                .content()
+                .iter()
+                .all(|cell| !bands.contains(&cell.bg)),
+            "side by side: {side_by_side}"
+        );
+        let added_number = buffer
+            .content()
+            .windows(2)
+            .position(|cells| cells[0].symbol() == "+" && cells[1].symbol() == "f")
+            .map(|at| &buffer.content()[at - 2])
+            .unwrap();
+        assert_eq!(added_number.symbol(), "2");
+        assert_eq!(added_number.fg, theme::SUCCESS);
+    }
 }

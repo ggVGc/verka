@@ -120,6 +120,7 @@ impl App {
                     diff.compact_dirs = full.compact_dirs;
                     diff.tint = full.tint;
                     diff.word_highlights = full.word_highlights;
+                    diff.gutter_only = full.gutter_only;
                 }
                 self.turn_diff = Some(TurnDiffPanel { turn, diff });
                 true

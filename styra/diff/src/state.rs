@@ -84,6 +84,8 @@ pub(crate) enum Action {
     /// Step the added and removed rows' bands through full, half, and none.
     CycleTint,
     ToggleWords,
+    /// Mark changes by their signs and line numbers only, without bands.
+    ToggleGutterOnly,
     /// Put the per-file view's thumbnail away, or bring it back.
     ToggleThumbnail,
     /// Tint each change by the commits that made it, or by whether it adds
@@ -165,6 +167,9 @@ pub struct CheckoutDiff {
     pub compact_dirs: bool,
     pub tint: Tint,
     pub word_highlights: bool,
+    /// Whether changes are marked only by their signs and line numbers,
+    /// rather than banded across the row.
+    pub gutter_only: bool,
     /// Whether the per-file view's thumbnail of the selected file's changes
     /// has been put away, where the host shows one.
     pub thumbnail_hidden: bool,
@@ -235,6 +240,7 @@ impl Default for CheckoutDiff {
             compact_dirs: true,
             tint: Tint::default(),
             word_highlights: true,
+            gutter_only: false,
             thumbnail_hidden: false,
             layers: None,
             involved_layers: None,
@@ -650,6 +656,7 @@ impl CheckoutDiff {
             compact_dirs: self.compact_dirs,
             tint: self.tint,
             word_highlights: self.word_highlights,
+            gutter_only: self.gutter_only,
             layers: self
                 .layers
                 .as_ref()
@@ -804,6 +811,7 @@ impl CheckoutDiff {
             Action::PanRight => self.horizontal_scroll = self.horizontal_scroll.saturating_add(8),
             // The selected file stays selected, and the list keeps it in view.
             Action::ToggleWords => self.word_highlights = !self.word_highlights,
+            Action::ToggleGutterOnly => self.gutter_only = !self.gutter_only,
             Action::ToggleThumbnail => self.thumbnail_hidden = !self.thumbnail_hidden,
             Action::ToggleLayers => {
                 self.involved_layers = None;
