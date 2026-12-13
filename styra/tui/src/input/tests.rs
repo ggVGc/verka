@@ -6,12 +6,75 @@ use styra_diff::DiffTarget;
 use styra_protocol::{AttributedMount, DrivaOptions, LaunchMount, Mount, MountAccess, MountOrigin};
 use styra_ui::event_list::ListAnchor;
 
+/// `B` opens the same branch prompt as `i` then ctrl-b: the draft comes
+/// along, and leaving hands it back to the focused main box.
+#[test]
+fn shift_b_opens_the_branch_prompt_ctrl_b_switches_to() {
+    use crate::session::apply_update;
+    use styra_protocol::InteractionUpdate;
+    let (_root_directory, root) = tree("branch-key");
+    let branchable = |root: &Path| {
+        let mut app = app(root);
+        app.session_id = "source".into();
+        apply_update(
+            &mut app,
+            InteractionUpdate::Event(styra_protocol::event::AgentEvent::UserMessage {
+                text: "question".into(),
+            }),
+        );
+        apply_update(
+            &mut app,
+            InteractionUpdate::Raw(styra_protocol::RawLine {
+                direction: styra_protocol::Direction::ToAgent,
+                text: "question".into(),
+                at_ms: 42,
+            }),
+        );
+        app.enter_list();
+        app.composer.set("draft".into());
+        app
+    };
+    let state = |app: &App| {
+        let prompt = app.branch_prompt.as_ref().expect("branch prompt open");
+        (
+            app.focus == crate::app::Focus::Input,
+            prompt.at_ms(),
+            prompt.composer.message(),
+            app.composer.message(),
+        )
+    };
+
+    let mut by_shift_b = branchable(&root);
+    run_list_action(&mut by_shift_b, &root, &GLOBAL_BRANCH);
+
+    let mut by_ctrl_b = branchable(&root);
+    run_list_action(&mut by_ctrl_b, &root, &GLOBAL_FOCUS_MESSAGE);
+    handle_input_key(
+        &mut by_ctrl_b,
+        &Client::new(root.join("missing.sock")),
+        "workspace",
+        &mut Attachment::Detached,
+        press(&EDITOR_BRANCH),
+    );
+
+    assert_eq!(
+        state(&by_shift_b),
+        (true, 42, "draft".into(), String::new())
+    );
+    assert_eq!(state(&by_shift_b), state(&by_ctrl_b));
+
+    let client = Client::new(root.join("missing.sock"));
+    handle_branch_prompt_key(&mut by_shift_b, &client, press(&GLOBAL_LEAVE_MESSAGE));
+    assert!(by_shift_b.branch_prompt.is_none());
+    assert_eq!(by_shift_b.focus, crate::app::Focus::Input);
+    assert_eq!(by_shift_b.composer.message(), "draft");
+}
+
 #[test]
 fn branch_input_shares_editing_and_keeps_cancellation_and_model_changes_local() {
     let selection = styra_protocol::agent::Selection::parse("codex").unwrap();
     let mut app = App::new(selection.clone(), "source");
     app.activity.status = Status::Running;
-    app.composer.set("source draft".into());
     app.branch_prompt = Some(crate::branch::BranchPrompt::new(42, selection.clone()));
     let client = Client::new(PathBuf::from("/missing.sock"));
     // Empty sends do not create or dismiss the branch.
@@ -58,7 +121,11 @@ fn branch_input_shares_editing_and_keeps_cancellation_and_model_changes_local() 
     assert!(app.branch_prompt.as_ref().unwrap().composer.choosing());
     handle_branch_prompt_key(&mut app, &client, press(&EDITOR_BOX_LEAVE));
     assert!(app.branch_prompt.is_none());
-    assert_eq!(app.composer.message(), "source draft");
+    // Cancelling hands what was typed back to the main box.
+    assert_eq!(
+        app.composer.parts(),
+        ["q j k h l ?\nx", "", "second box", ""]
+    );
 }
 
 #[test]

@@ -1045,9 +1045,10 @@ pub fn finish_interaction(
     }
 }
 
-/// Open the branching choice for the selected event. A branch point must map
-/// back to a persisted wire line; without that stable timestamp the server
-/// could not make either history choice precise.
+/// Open the branching choice for the selected event, carrying the message
+/// being typed over from the main box. A branch point must map back to a
+/// persisted wire line; without that stable timestamp the server could not
+/// make either history choice precise.
 pub fn open_branch_prompt(app: &mut App) {
     if app.session_id.is_empty() {
         return app.show_warning("there is no interaction to branch yet");
@@ -1068,6 +1069,7 @@ pub fn open_branch_prompt(app: &mut App) {
         history: app.composer.state().history,
         ..Default::default()
     });
+    app.composer.hand_over(&mut prompt.composer);
     app.branch_prompt = Some(prompt);
 }
 
@@ -1115,7 +1117,6 @@ pub fn branch_session(
     };
     let selection = prompt.selection.clone();
     let contract = prompt.contract;
-    let from_input = prompt.from_input;
     let branched = match client.branch_session_with_checkout(
         &app.session_id,
         Some(at_ms),
@@ -1131,9 +1132,7 @@ pub fn branch_session(
     };
     app.branch_prompt = None;
     // Sent from the main message box, as a message would be from there.
-    if from_input {
-        app.enter_list();
-    }
+    app.enter_list();
     // The first message names the branch, as it would a new Session.
     let mut name = branched.name.clone().unwrap_or_else(|| branched.id.clone());
     if let Some(prompt_name) = styra_server::journal::name_from_message(Some(&message)) {

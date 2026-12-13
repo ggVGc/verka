@@ -365,13 +365,9 @@ pub fn handle_branch_prompt_key(app: &mut App, client: &Client, key: KeyEvent) {
         }
         let at_ms = prompt.at_ms();
         let history = prompt.history();
-        // A message carried over from the main box keeps what it was started
-        // from in the diff.
-        let message = if prompt.from_input {
-            app.with_message_source(message)
-        } else {
-            message
-        };
+        // The message was carried over from the main box, so it keeps what
+        // it was started from in the diff.
+        let message = app.with_message_source(message);
         let checkout = if EDITOR_SEND_IN_BRANCH.matches(key) {
             styra_protocol::BranchCheckout::NewWorktree
         } else {
@@ -383,23 +379,11 @@ pub fn handle_branch_prompt_key(app: &mut App, client: &Client, key: KeyEvent) {
     }
 }
 
-/// Close the branch box. A message carried over from the main message box
-/// goes back to it, so switching to a branch and back loses nothing.
+/// Close the branch box. The message goes back to the main message box it
+/// was carried over from, so switching to a branch and back loses nothing.
 fn leave_branch_prompt(app: &mut App) {
-    let Some(mut prompt) = app.branch_prompt.take() else {
-        return;
-    };
-    if prompt.from_input {
+    if let Some(mut prompt) = app.branch_prompt.take() {
         prompt.composer.hand_over(&mut app.composer);
-    }
-}
-
-/// Carry the message being typed over to a branch from the selected entry.
-fn switch_to_branch_prompt(app: &mut App) {
-    session::open_branch_prompt(app);
-    if let Some(prompt) = app.branch_prompt.as_mut() {
-        app.composer.hand_over(&mut prompt.composer);
-        prompt.from_input = true;
     }
 }
 
@@ -565,7 +549,11 @@ pub fn handle_list_key(
             return session::interrupt_interaction(app, client, live)
         }
         k if GLOBAL_STOP.matches(k) => return session::pause_interaction(app, client, live),
-        k if GLOBAL_BRANCH.matches(k) => return session::open_branch_prompt(app),
+        // Shorthand for `i` then ctrl-b.
+        k if GLOBAL_BRANCH.matches(k) => {
+            app.enter_input();
+            return session::open_branch_prompt(app);
+        }
         // The same key as retarget: before the first message there is no
         // branch to move, only the one the checkout is going to start from.
         k if GLOBAL_BASE_BRANCH.matches(k) && app.session_id.is_empty() => {
@@ -1371,7 +1359,7 @@ pub fn handle_input_key(
         // With several boxes, Esc steps back to choosing between them; a
         // second Esc, from there, leaves as it does with one.
         k if GLOBAL_LEAVE_MESSAGE.matches(k) => app.enter_list(),
-        k if EDITOR_BRANCH.matches(k) => switch_to_branch_prompt(app),
+        k if EDITOR_BRANCH.matches(k) => session::open_branch_prompt(app),
         // Choosing a shape is part of writing the message, so it lives in the
         // box rather than being a mode entered from outside it.
         k if EDITOR_SEND.matches(k) || EDITOR_SEND_IN_BRANCH.matches(k) => {
