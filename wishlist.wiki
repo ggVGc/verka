@@ -1,3 +1,6 @@
+- Multi-repo workspace:
+  - Often I wish to use one context for edits in multiple git repositories
+  - Features such as diff views and snapshots should work as expected
 - Good followup actions after implementation, that should be run in separate sessions and as separate changesets/PRs:
   - Remove any now unused code related to the changes made
 - Native workflow for creating a temporary integration branch with all the changes from multiple current interaction worktrees
