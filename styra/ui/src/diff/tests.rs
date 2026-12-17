@@ -368,6 +368,40 @@ fn an_extensionless_file_is_looked_up_by_name() {
 }
 
 #[test]
+fn conf_files_are_ini_unless_their_name_has_a_grammar() {
+    assert_eq!(language_of("etc/app.conf").as_deref(), Some("ini"));
+    assert_eq!(language_of("etc/App.CONF").as_deref(), Some("ini"));
+    assert_eq!(
+        language_of("etc/nginx/nginx.conf").as_deref(),
+        Some("nginx.conf")
+    );
+    assert_eq!(
+        language_of("etc/resolv.conf").as_deref(),
+        Some("resolv.conf")
+    );
+}
+
+#[test]
+fn a_conf_file_diff_is_highlighted() {
+    let patch =
+        "diff --git a/app.conf b/app.conf\n@@ -1,2 +1,2 @@\n [server]\n-port = 80\n+port = 8080\n";
+    let lines = diff_body_lines(patch, Some("app.conf"), false);
+    let added = lines
+        .iter()
+        .find(|line| line.spans.iter().any(|span| span.content.contains("8080")))
+        .expect("the added line is drawn");
+    let colors: std::collections::HashSet<_> = added
+        .spans
+        .iter()
+        .filter_map(|span| span.style.fg)
+        .collect();
+    assert!(
+        colors.len() > 2,
+        "key, operator and value stand apart: {added:?}"
+    );
+}
+
+#[test]
 fn gutter_only_drops_bands_and_colors_numbers_as_signs() {
     let patch = "diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n same\n-old\n+new\n";
     let mut lines = diff_body_lines(patch, None, false);

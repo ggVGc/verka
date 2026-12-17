@@ -10,7 +10,17 @@ pub(crate) fn from_path(path: &str) -> Option<String> {
         return path.file_name()?.to_str().map(str::to_owned);
     };
     let extension = extension.to_ascii_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     match extension.as_str() {
+        // A few `.conf` files have grammars of their own, found by file name.
+        "conf" if matches!(name, "nginx.conf" | "resolv.conf") => Some(name),
+        // Most `.conf` files are `key = value` lines under `[sections]` with
+        // `#` comments. bat gives the bare extension to nginx, which suits
+        // only nginx's own files; INI suits the rest.
+        "conf" => Some("ini"),
         "rs" => Some("rust"),
         "py" => Some("python"),
         "js" | "jsx" => Some("javascript"),

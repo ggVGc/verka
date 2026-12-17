@@ -28,10 +28,12 @@ static MARKDOWN_CODE_THEME: LazyLock<CodeTheme> = LazyLock::new(|| {
         .expect("Styra's embedded Markdown code theme must be valid")
 });
 
-// tui-markdown's built-in syntax set does not include Elixir and cannot be
-// extended. Use the bat grammar bundle for it, with the same TextMate theme.
-static ELIXIR_SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
-static ELIXIR_CODE_THEME: LazyLock<Theme> = LazyLock::new(|| {
+// tui-markdown's built-in syntax set (syntect's defaults) cannot be extended
+// and lacks many everyday grammars: Elixir, INI, nginx, ssh config, Dockerfile
+// and more. Languages it does not know fall back to the bat grammar bundle,
+// drawn with the same TextMate theme.
+static EXTRA_SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
+static EXTRA_CODE_THEME: LazyLock<Theme> = LazyLock::new(|| {
     ThemeSet::load_from_reader(&mut std::io::Cursor::new(theme::MARKDOWN_CODE_THEME))
         .expect("Styra's embedded Markdown code theme must be valid")
 });
@@ -94,9 +96,9 @@ pub fn markdown_block_lines_with_links(
 }
 
 /// Syntax-highlights a standalone code block when `language` is known to
-/// tui-markdown or the supplemental Elixir grammar. Code reaches Styra as a
-/// separate `DetailBlock`, so it cannot otherwise take the Markdown renderer's
-/// fenced-code path.
+/// tui-markdown or to the supplemental bat grammar bundle. Code reaches Styra
+/// as a separate `DetailBlock`, so it cannot otherwise take the Markdown
+/// renderer's fenced-code path.
 ///
 /// `None` means the language was absent or unrecognised; callers can then use
 /// their ordinary code rendering (including its diagnostics and diff cues).
@@ -129,12 +131,6 @@ fn highlight_code(text: &str, language: &str, indent: &str) -> Option<Vec<Line<'
     // Match plain code rendering: each tab occupies four spaces. Expand before
     // either highlighter so tabs cannot collapse when Ratatui draws the spans.
     let text = text.replace('\t', "    ");
-    if matches!(
-        language.to_ascii_lowercase().as_str(),
-        "elixir" | "ex" | "exs"
-    ) {
-        return highlight_elixir(&text, indent);
-    }
     // A four-backtick wrapper also permits source which itself contains a
     // normal three-backtick fence.
     let source = format!("````{language}\n{text}\n````");
@@ -144,9 +140,12 @@ fn highlight_code(text: &str, language: &str, indent: &str) -> Option<Vec<Line<'
 
     // tui-markdown deliberately falls back to one plain span for an unknown
     // token.  Do not replace Styra's established fallback rendering in that
-    // case.
+    // case; try the bat grammars instead.
     let highlighted = rendered.lines.iter().any(|line| line.spans.len() > 1);
-    highlighted.then(|| {
+    if !highlighted {
+        return highlight_extra(&text, language, indent);
+    }
+    Some(
         rendered
             .lines
             .into_iter()
@@ -163,16 +162,22 @@ fn highlight_code(text: &str, language: &str, indent: &str) -> Option<Vec<Line<'
                 );
                 Line::from(spans).style(line_style)
             })
-            .collect()
-    })
+            .collect(),
+    )
 }
 
-fn highlight_elixir(text: &str, indent: &str) -> Option<Vec<Line<'static>>> {
-    let syntax = ELIXIR_SYNTAXES.find_syntax_by_name("Elixir")?;
-    let mut highlighter = HighlightLines::new(syntax, &ELIXIR_CODE_THEME);
+/// Highlights with the bat grammar bundle, finding the grammar by name,
+/// extension or file name (`elixir`, `ini`, `ssh_config`). Plain Text is no
+/// grammar at all: drawing it here would replace the caller's own fallback
+/// rendering with one uniformly themed span.
+fn highlight_extra(text: &str, language: &str, indent: &str) -> Option<Vec<Line<'static>>> {
+    let syntax = EXTRA_SYNTAXES
+        .find_syntax_by_token(language)
+        .filter(|syntax| syntax.name != "Plain Text")?;
+    let mut highlighter = HighlightLines::new(syntax, &EXTRA_CODE_THEME);
     text.split('\n')
         .map(|line| {
-            let tokens = highlighter.highlight_line(line, &ELIXIR_SYNTAXES).ok()?;
+            let tokens = highlighter.highlight_line(line, &EXTRA_SYNTAXES).ok()?;
             let mut spans = vec![Span::styled(
                 indent.to_owned(),
                 Style::default().fg(theme::TEXT),

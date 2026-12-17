@@ -440,6 +440,32 @@ fn elixir_language_aliases_preserve_source_and_indent() {
     }
 }
 
+/// Grammars syntect's defaults lack come from the bat bundle, found by name,
+/// extension or file name.
+#[test]
+fn languages_beyond_the_defaults_use_the_bat_grammars() {
+    for (language, source) in [
+        ("ini", "[server]\nport = 80 ; inline"),
+        ("nginx.conf", "server { listen 80; }"),
+        ("ssh_config", "Host example\n    User me"),
+        ("Dockerfile", "FROM alpine\nRUN echo hi"),
+    ] {
+        let lines = syntax_highlighted_code_lines(source, Some(language), "  ")
+            .unwrap_or_else(|| panic!("{language} has a bat grammar"));
+        assert_eq!(lines.len(), source.lines().count(), "{language}");
+        assert!(lines.iter().any(|line| line.spans.len() > 2), "{language}");
+    }
+}
+
+/// Plain Text is a grammar in name only: it must leave the caller's own
+/// fallback rendering in place.
+#[test]
+fn plain_text_is_not_highlighted() {
+    for language in ["txt", "Plain Text"] {
+        assert!(syntax_highlighted_code_lines("just words", Some(language), "").is_none());
+    }
+}
+
 fn text_of(lines: &[Line<'static>]) -> Vec<(String, Vec<Style>)> {
     lines
         .iter()
