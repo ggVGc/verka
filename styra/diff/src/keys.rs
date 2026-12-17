@@ -130,8 +130,8 @@ pub const BINDINGS: &[Binding] = &[
         Command::View(Action::ToggleFiles),
     ),
     bind(
-        &[KeyCode::Char('b')],
-        "b (per-file view)",
+        &[KeyCode::Char('O')],
+        "O (per-file view)",
         "move the file list between the side and bottom",
         Command::View(Action::ToggleFilesBelow),
     ),

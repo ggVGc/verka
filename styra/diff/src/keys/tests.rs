@@ -41,11 +41,11 @@ fn file_list_position_toggles_without_changing_the_selected_file() {
     assert_eq!(diff.selected_file, 1);
     assert!(!diff.files_below);
 
-    assert_eq!(press(&mut diff, KeyCode::Char('b')), Outcome::Handled);
+    assert_eq!(press(&mut diff, KeyCode::Char('O')), Outcome::Handled);
     assert!(diff.files_below);
     assert_eq!(diff.selected_file, 1);
 
-    press(&mut diff, KeyCode::Char('b'));
+    press(&mut diff, KeyCode::Char('O'));
     assert!(!diff.files_below);
     assert_eq!(diff.selected_file, 1);
 }
