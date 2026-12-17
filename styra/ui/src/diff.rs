@@ -10,7 +10,7 @@
 //! lines are interleaved in that block, which the grammars tolerate well.
 //!
 //! Code in a language the highlighter does not know keeps the plain
-//! rendering: the whole line green or red.
+//! rendering: an added line in plain text color, a removed one red.
 //!
 //! Each code line is numbered from its hunk header (`@@ -12,3 +12,4 @@`): a
 //! removal with the line it had in the old file, anything else with its line
@@ -321,9 +321,10 @@ fn flush(
         }
         None => {
             for (&(line, at), code) in hunk.iter().zip(code) {
+                // Added code keeps the plain text color; its green sign
+                // and band already mark it.
                 let color = match line.chars().next() {
                     _ if whole => theme::TEXT,
-                    Some('+') => theme::SUCCESS,
                     Some('-') => theme::ERROR,
                     _ => theme::TEXT,
                 };

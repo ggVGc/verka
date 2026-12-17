@@ -246,8 +246,8 @@ fn the_language_follows_the_file_headers() {
             "+let x = \"s\";"
         ]
     );
-    // Text has no grammar, so it keeps the plain green line.
-    assert_eq!(lines[2].spans[1].style.fg, Some(theme::SUCCESS));
+    // Text has no grammar, so its added line keeps the plain text color.
+    assert_eq!(lines[2].spans[1].style.fg, Some(theme::TEXT));
     assert!(lines[5].spans.len() > 3, "{:?}", lines[5].spans);
 }
 
