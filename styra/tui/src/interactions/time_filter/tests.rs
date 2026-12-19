@@ -66,6 +66,35 @@ fn time_filter_cycles_retains_current_and_composes_with_other_filters() {
 }
 
 #[test]
+fn the_n_step_keeps_to_the_time_window() {
+    let mut live = LiveInteractions::default();
+    let mut current = interaction("current", InteractionActivity::Running);
+    current.last_user_message_at_ms = u64::MAX;
+    let mut old_unseen = interaction("1-0-0", InteractionActivity::Pending);
+    old_unseen.idle_unseen = true;
+    let old_live = interaction("2-0-0", InteractionActivity::Running);
+    let mut recent = interaction("recent", InteractionActivity::Running);
+    recent.last_user_message_at_ms = u64::MAX;
+    live.open(vec![current, old_unseen, old_live, recent], vec![]);
+    assert_eq!(
+        live.next_attention_or_live("current", None).unwrap().id,
+        "1-0-0"
+    );
+    live.cycle_time_filter("current", None);
+    assert_eq!(
+        live.next_attention_or_live("current", None).unwrap().id,
+        "recent"
+    );
+    assert_eq!(
+        live.next_attention_or_live("recent", None).unwrap().id,
+        "current"
+    );
+    // Stepping from an entry outside the window still finds the next one in it.
+    let next = live.next_live("2-0-0", None).unwrap().id;
+    assert!(["current", "recent"].contains(&next.as_str()), "{next}");
+}
+
+#[test]
 fn the_overview_shares_the_time_window() {
     let mut live = LiveInteractions::default();
     let mut recent = interaction("recent", InteractionActivity::Pending);

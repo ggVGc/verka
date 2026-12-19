@@ -628,24 +628,28 @@ impl LiveInteractions {
     ///
     /// In All scope this reaches every unseen one on the server, which is what
     /// the notification count counts; in Workspace scope only those in the
-    /// current Workspace — see [`Self::step_order`].
+    /// current Workspace — see [`Self::step_order`]. Either way it keeps to the
+    /// navigator's time window: one the list hides as too old is not stepped to.
     pub fn next_idle_unseen(
         &self,
         from: &str,
         workspace_id: Option<&str>,
     ) -> Option<InteractionSummary> {
         self.step_from(&self.step_order(workspace_id), from, |interaction| {
-            is_idle(interaction) && interaction.idle_unseen
+            is_idle(interaction) && interaction.idle_unseen && self.in_time_window(interaction)
         })
     }
 
     /// The next Interaction that is still live — see [`is_live`] — from `from` in display order, wrapping past the end of
     /// the list so repeated presses walk the whole working set and come back.
     ///
-    /// Scoped as [`Self::next_idle_unseen`] is. Completed Interactions are not
-    /// candidates, for the same reason the navigator hides them.
+    /// Scoped and windowed as [`Self::next_idle_unseen`] is. Completed
+    /// Interactions are not candidates, for the same reason the navigator hides
+    /// them.
     pub fn next_live(&self, from: &str, workspace_id: Option<&str>) -> Option<InteractionSummary> {
-        self.step_from(&self.step_order(workspace_id), from, is_live)
+        self.step_from(&self.step_order(workspace_id), from, |interaction| {
+            is_live(interaction) && self.in_time_window(interaction)
+        })
     }
 
     /// The next destination for the global `n` shortcut. An interaction that
