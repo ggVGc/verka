@@ -26,22 +26,11 @@ fn version() -> EntryVersion {
 fn list_view<'a>(entries: Vec<EventEntry<'a>>) -> EventListView<'a> {
     EventListView {
         chrome: PanelChrome {
-            focused: true,
-            workspace: None,
-            worktree: None,
-            into: None,
-            source_branch: None,
-            parent: None,
-            agent: "codex".into(),
             model: "gpt-5.6-sol".into(),
-            model_reported: true,
-            effort: None,
             effort_reported: true,
             status: "running".into(),
             status_tone: StatusTone::Running,
-            elapsed: None,
-            suffix: None,
-            session: None,
+            ..PanelChrome::test_fixture()
         },
         entries,
         activity: ActivityCounts::default(),
@@ -1419,17 +1408,9 @@ fn rows_of(item: &ListItem<'static>) -> Vec<String> {
 
 fn entry_of<'a>(event: &'a AgentEvent, version: EntryVersion) -> EventEntry<'a> {
     EventEntry {
-        event,
-        version,
         expanded: true,
         has_detail: true,
-        contract: None,
-        selected: false,
-        link_highlight: None,
-        branch: Default::default(),
-        branch_provider_switch: None,
-        branch_follows_marker: false,
-        selected_branch: None,
+        ..EventEntry::new(event, version)
     }
 }
 

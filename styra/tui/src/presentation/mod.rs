@@ -156,6 +156,8 @@ fn shown_diff(app: &App) -> Option<styra_diff::CheckoutDiffView<'_>> {
         chrome.session = None;
         chrome.parent = None;
         chrome.worktree = None;
+        chrome.branch = None;
+        chrome.into = None;
         chrome.source_branch = None;
     }
     let mut view = match app.shown_diff() {
@@ -223,8 +225,15 @@ fn panel_chrome(app: &App, suffix: Option<&str>) -> styra_ui::chrome::PanelChrom
         Status::Ended { .. } => StatusTone::Ended,
     };
     let current = app.interactions.current(&app.session_id);
-    let worktree = current
-        .and_then(|interaction| interaction.checkout.as_ref())
+    let checkout = current.and_then(|interaction| interaction.checkout.as_ref());
+    let branch = checkout.map(|checkout| {
+        checkout
+            .branch
+            .as_deref()
+            .unwrap_or("detached head")
+            .to_owned()
+    });
+    let worktree = checkout
         .filter(|checkout| checkout.linked())
         .and_then(|checkout| checkout.worktree.file_name())
         .and_then(|name| name.to_str())
@@ -243,6 +252,7 @@ fn panel_chrome(app: &App, suffix: Option<&str>) -> styra_ui::chrome::PanelChrom
         },
         workspace: app.workspace.name.clone(),
         worktree,
+        branch,
         into,
         source_branch: if app.session_id.is_empty() {
             source_branch(app)

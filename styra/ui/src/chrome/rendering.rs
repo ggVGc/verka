@@ -199,15 +199,25 @@ fn titled_block(chrome: &PanelChrome, launch: bool, status: bool) -> Block<'stat
         ));
         spans.push(Span::styled(" · ", text));
     }
-    // Named as the interactions list names it: `[worktree] → target`.
     if let Some(worktree) = &chrome.worktree {
         spans.push(Span::styled(
             format!("[{worktree}]"),
             Style::default().fg(theme::DIRECTORY_NAME),
         ));
-        if let Some(into) = &chrome.into {
-            spans.push(Span::styled(format!(" → {into}"), text));
+        if chrome.branch.is_some() {
+            spans.push(Span::raw(" "));
         }
+    }
+    if let Some(branch) = &chrome.branch {
+        spans.push(Span::styled(
+            branch.clone(),
+            Style::default().fg(theme::TEXT),
+        ));
+    }
+    if let Some(into) = &chrome.into {
+        spans.push(Span::styled(format!(" → {into}"), text));
+    }
+    if chrome.worktree.is_some() || chrome.branch.is_some() {
         spans.push(Span::styled(" · ", text));
     }
     if let Some(source) = &chrome.source_branch {

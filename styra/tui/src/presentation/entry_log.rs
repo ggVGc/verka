@@ -18,8 +18,10 @@
 //! it the navigation keys. The preview shows whatever its cursor is on for as
 //! long as it is open, keys or not; see [`crate::entry_log`].
 
-use super::list::{branch_link, branch_provider_switch, ui_link_display};
+use super::list::{branch_link, branch_provider_switch, ui_link_display, ui_version};
 use crate::app::App;
+use styra_ui::event_list::EventEntry;
+
 pub(crate) fn view(app: &App) -> styra_ui::event_list::EntryLogView<'_> {
     let shown = app.entry_log_indices();
     // The cursor is drawn whether or not the pane holds the keys: it is what
@@ -30,18 +32,13 @@ pub(crate) fn view(app: &App) -> styra_ui::event_list::EntryLogView<'_> {
         .iter()
         .map(|&idx| &app.timeline.entries[idx])
         .enumerate()
-        .map(|(index, entry)| styra_ui::event_list::EventEntry {
-            event: entry.event(),
-            version: super::list::ui_version(entry.version()),
-            expanded: false,
+        .map(|(index, entry)| EventEntry {
             has_detail: entry.has_detail(),
             contract: entry.contract.as_ref(),
             selected: cursor == Some(index),
-            link_highlight: None,
             branch: branch_link(app, &app.session_id, entry.event()),
             branch_provider_switch: branch_provider_switch(app, entry.event()),
-            branch_follows_marker: false,
-            selected_branch: None,
+            ..EventEntry::new(entry.event(), ui_version(entry.version()))
         })
         .collect();
     styra_ui::event_list::EntryLogView {

@@ -3,22 +3,10 @@ use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 fn chrome(workspace: Option<&str>) -> PanelChrome {
     PanelChrome {
-        focused: true,
         workspace: workspace.map(str::to_owned),
-        session: None,
-        worktree: None,
-        into: None,
-        source_branch: None,
-        parent: None,
-        agent: "codex".into(),
         model: "default model".into(),
         model_reported: false,
-        effort: None,
-        effort_reported: false,
-        status: "idle".into(),
-        status_tone: StatusTone::Idle,
-        elapsed: None,
-        suffix: None,
+        ..PanelChrome::test_fixture()
     }
 }
 
@@ -88,19 +76,18 @@ fn a_status_block_says_the_state_before_the_suffix() {
     );
 }
 
-/// A linked worktree is named as the interactions list names it, with
-/// the branch its work goes into.
 #[test]
-fn a_worktree_is_named_with_its_target() {
+fn a_worktree_is_named_with_its_branch_and_target() {
     let area = Rect::new(0, 0, 80, 3);
     let mut buffer = Buffer::empty(area);
     let mut chrome = chrome(Some("payments"));
     chrome.worktree = Some("fix-retries".into());
+    chrome.branch = Some("styra/fix-retries".into());
     chrome.into = Some("main".into());
     focused_interaction_block(&chrome).render(area, &mut buffer);
     let top: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
     assert!(
-        top.starts_with("┏ payments · [fix-retries] → main ━"),
+        top.starts_with("┏ payments · [fix-retries] styra/fix-retries → main ━"),
         "{top}"
     );
     assert_eq!(buffer[(13, 0)].fg, theme::DIRECTORY_NAME);

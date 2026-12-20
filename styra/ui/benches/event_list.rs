@@ -46,16 +46,9 @@ fn frame(events: &[AgentEvent], versions: &[EntryVersion]) -> usize {
         .zip(versions)
         .map(|(event, &version)| {
             let entry = EventEntry {
-                event,
-                version,
                 expanded: true,
                 has_detail: true,
-                contract: None,
-                selected: false,
-                link_highlight: None,
-                branch: Default::default(),
-                branch_provider_switch: None,
-                branch_follows_marker: false,
+                ..EventEntry::new(event, version)
             };
             entry_item(&entry, WIDTH, VIEWPORT, render)
         })
@@ -90,36 +83,22 @@ fn rendered_frame(events: &[AgentEvent], versions: &[EntryVersion], selected: us
         .zip(versions)
         .enumerate()
         .map(|(index, (event, &version))| EventEntry {
-            event,
-            version,
             expanded: true,
             has_detail: true,
-            contract: None,
             selected: index == selected,
-            link_highlight: None,
-            branch: Default::default(),
-            branch_provider_switch: None,
-            branch_follows_marker: false,
+            ..EventEntry::new(event, version)
         })
         .collect();
     let view = EventListView {
         chrome: PanelChrome {
             focused: true,
-            workspace: None,
-            worktree: None,
-            into: None,
-            source_branch: None,
-            parent: None,
             agent: "codex".into(),
             model: "gpt-5.6-sol".into(),
             model_reported: true,
-            effort: None,
             effort_reported: true,
             status: "running".into(),
             status_tone: StatusTone::Running,
-            elapsed: None,
-            suffix: None,
-            session: None,
+            ..PanelChrome::default()
         },
         entries,
         activity: ActivityCounts::default(),

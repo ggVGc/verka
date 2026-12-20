@@ -56,6 +56,25 @@ pub struct EventEntry<'a> {
     pub selected_branch: Option<usize>,
 }
 
+impl<'a> EventEntry<'a> {
+    /// Create a collapsed, unselected row with no detail or branch metadata.
+    pub fn new(event: &'a AgentEvent, version: EntryVersion) -> Self {
+        Self {
+            event,
+            version,
+            expanded: false,
+            has_detail: false,
+            contract: None,
+            selected: false,
+            link_highlight: None,
+            branch: BranchLink::default(),
+            branch_provider_switch: None,
+            branch_follows_marker: false,
+            selected_branch: None,
+        }
+    }
+}
+
 /// The session an [`AgentEvent::Branched`] marker leads to, as the host's
 /// live roster has it now. Every field is `None` when the host has no row for
 /// that id (it was never listed, or has since been forgotten), and for an

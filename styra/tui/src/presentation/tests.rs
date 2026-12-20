@@ -297,14 +297,16 @@ fn interaction_with_checkout(id: &str, checkout: Option<CheckoutState>) -> Inter
 }
 
 #[test]
-fn header_names_only_linked_worktrees() {
-    for (worktree, branch, expected) in [
+fn header_names_the_checked_out_branch_and_any_linked_worktree() {
+    for (worktree, branch, expected_worktree, expected_branch) in [
         (
             "/workspace/.worktrees/fix-retries",
-            "fix-retries",
+            Some("styra/fix-retries"),
             Some("fix-retries"),
+            "styra/fix-retries",
         ),
-        ("/workspace", "main", None),
+        ("/workspace", Some("main"), None, "main"),
+        ("/workspace", None, None, "detached head"),
     ] {
         let mut app = test_support::app("s1");
         app.interactions.items = vec![interaction_with_checkout(
@@ -312,18 +314,15 @@ fn header_names_only_linked_worktrees() {
             Some(CheckoutState {
                 worktree: worktree.into(),
                 repository: "/workspace".into(),
-                branch: Some(branch.into()),
+                branch: branch.map(str::to_owned),
             }),
         )];
         inspect(&app, |v| {
             let MainView::Events(events) = &v.main else {
                 panic!("events expected")
             };
-            assert_eq!(
-                events.list.chrome.worktree.as_deref(),
-                expected,
-                "{worktree}"
-            );
+            assert_eq!(events.list.chrome.worktree.as_deref(), expected_worktree);
+            assert_eq!(events.list.chrome.branch.as_deref(), Some(expected_branch));
         });
     }
 }

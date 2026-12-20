@@ -1,27 +1,12 @@
 use super::*;
-use crate::chrome::StatusTone;
 use ratatui::{backend::TestBackend, Terminal};
 use std::path::PathBuf;
 use styra_protocol::Contract;
 
 fn chrome() -> PanelChrome {
     PanelChrome {
-        focused: true,
         workspace: Some("work".into()),
-        worktree: None,
-        into: None,
-        source_branch: None,
-        parent: None,
-        agent: "codex".into(),
-        model: "gpt".into(),
-        model_reported: true,
-        effort: None,
-        effort_reported: false,
-        status: "idle".into(),
-        status_tone: StatusTone::Idle,
-        elapsed: None,
-        suffix: None,
-        session: None,
+        ..PanelChrome::test_fixture()
     }
 }
 

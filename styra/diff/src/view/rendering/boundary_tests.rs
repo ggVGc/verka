@@ -31,20 +31,14 @@ fn semantic_chrome_intro_and_conversation_are_styled_by_the_renderer() {
     let chrome = PanelChrome {
         focused: true,
         workspace: Some("payments".into()),
-        session: None,
-        worktree: None,
-        source_branch: None,
-        into: None,
-        parent: None,
         agent: "codex".into(),
         model: "model".into(),
         model_reported: true,
-        effort: None,
         effort_reported: true,
         status: "running".into(),
         status_tone: StatusTone::Running,
-        elapsed: None,
         suffix: Some("turn diff".into()),
+        ..PanelChrome::default()
     };
     let mut view = CheckoutDiffView::from_chrome(chrome);
     view.diff = Ok("diff --git a/a b/a\n@@ -1 +1 @@\n-old\n+new\n");

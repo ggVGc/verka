@@ -1,5 +1,4 @@
 use super::*;
-use crate::chrome::StatusTone;
 use ratatui::{backend::TestBackend, Terminal};
 
 fn process(pid: u32, sandbox_pid: u32, parent_pid: u32, command: &str) -> SandboxProcess {
@@ -16,22 +15,10 @@ fn process(pid: u32, sandbox_pid: u32, parent_pid: u32, command: &str) -> Sandbo
 
 fn chrome() -> PanelChrome {
     PanelChrome {
-        focused: true,
-        workspace: None,
-        worktree: None,
-        into: None,
-        source_branch: None,
-        parent: None,
         agent: "claude".into(),
         model: "opus".into(),
-        model_reported: true,
-        effort: None,
-        effort_reported: false,
         status: "running".into(),
-        status_tone: StatusTone::Idle,
-        elapsed: None,
-        suffix: None,
-        session: None,
+        ..PanelChrome::test_fixture()
     }
 }
 

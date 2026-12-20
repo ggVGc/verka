@@ -1,27 +1,6 @@
 use super::*;
-use crate::chrome::StatusTone;
 use ratatui::{backend::TestBackend, Terminal};
 
-fn chrome() -> PanelChrome {
-    PanelChrome {
-        focused: true,
-        workspace: None,
-        worktree: None,
-        into: None,
-        source_branch: None,
-        parent: None,
-        agent: "codex".into(),
-        model: "gpt".into(),
-        model_reported: true,
-        effort: None,
-        effort_reported: false,
-        status: "idle".into(),
-        status_tone: StatusTone::Idle,
-        elapsed: None,
-        suffix: None,
-        session: None,
-    }
-}
 fn screen(view: RawView<'_>) -> (String, RawFeedback) {
     let mut terminal = Terminal::new(TestBackend::new(90, 14)).unwrap();
     let mut feedback = RawFeedback::default();
@@ -77,7 +56,7 @@ fn raw_sources_show_their_titles_markers_and_preview() {
         ),
     ] {
         let (output, _) = screen(RawView {
-            chrome: chrome(),
+            chrome: PanelChrome::test_fixture(),
             source,
             selected,
             requested_preview_scroll: 0,
@@ -115,7 +94,7 @@ fn preview_feedback_clamps_long_documents() {
         text: value.to_string(),
     }];
     let (_, feedback) = screen(RawView {
-        chrome: chrome(),
+        chrome: PanelChrome::test_fixture(),
         source: RawSource::Styra(&lines),
         selected: 0,
         requested_preview_scroll: u16::MAX,

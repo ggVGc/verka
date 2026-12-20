@@ -1,5 +1,4 @@
 use super::*;
-use crate::chrome::StatusTone;
 use ratatui::{backend::TestBackend, Terminal};
 fn reading(
     provider: Provider,
@@ -26,22 +25,8 @@ fn text(segments: &[Segment]) -> String {
 }
 fn chrome() -> PanelChrome {
     PanelChrome {
-        focused: true,
-        workspace: None,
-        worktree: None,
-        into: None,
-        source_branch: None,
-        parent: None,
-        agent: "codex".into(),
-        model: "gpt".into(),
-        model_reported: true,
-        effort: None,
-        effort_reported: false,
-        status: "idle".into(),
-        status_tone: StatusTone::Idle,
-        elapsed: None,
         suffix: Some("quota".into()),
-        session: None,
+        ..PanelChrome::test_fixture()
     }
 }
 fn rendered(readings: &[&QuotaEvent], auto_retry: bool, now_ms: u64, height: u16) -> String {

@@ -2,7 +2,7 @@
 
 use crate::activity::Status;
 use crate::app::App;
-use styra_ui::event_list::EntryVersion;
+use styra_ui::event_list::{EntryVersion, EventEntry};
 use styra_ui::markdown::LinkDisplay;
 
 /// Hand the timeline's event identity to the renderer, which keys its cached
@@ -190,9 +190,7 @@ pub(crate) fn view(app: &App) -> styra_ui::event_list::EventListView<'_> {
                 Some(_) => branch.message.is_some(),
                 None => entry.has_detail(),
             };
-            styra_ui::event_list::EventEntry {
-                event: entry.event(),
-                version: ui_version(entry.version()),
+            EventEntry {
                 expanded: app.timeline.entry_expanded(index),
                 has_detail,
                 contract: entry.contract.as_ref(),
@@ -203,10 +201,10 @@ pub(crate) fn view(app: &App) -> styra_ui::event_list::EventListView<'_> {
                     .map(|highlight| highlight.link),
                 branch,
                 branch_provider_switch: branch_provider_switch(app, entry.event()),
-                branch_follows_marker: false,
                 selected_branch: (index == app.timeline.selected)
                     .then(|| app.selected_branch())
                     .flatten(),
+                ..EventEntry::new(entry.event(), ui_version(entry.version()))
             }
         })
         .collect();

@@ -4,9 +4,10 @@ use std::borrow::Cow;
 
 use styra_protocol::agent::SandboxLayout;
 use styra_protocol::event::AgentEvent;
+use styra_ui::event_list::{EntryVersion, EventEntry};
 
 use super::list::{
-    branch_link, branch_provider_switch, owned_branch_provider_switch, ui_link_display,
+    branch_link, branch_provider_switch, owned_branch_provider_switch, ui_link_display, ui_version,
 };
 use crate::app::App;
 use crate::preview::PreviewTarget;
@@ -26,22 +27,14 @@ pub(crate) fn view(app: &App, fullscreen: bool) -> styra_ui::preview::PreviewVie
             line,
         }
     });
-    let entry = app
-        .preview_entry()
-        .map(|entry| styra_ui::event_list::EventEntry {
-            event: entry.event(),
-            version: super::list::ui_version(entry.version()),
-            expanded: entry.expanded,
-            has_detail: entry.has_detail(),
-            contract: entry.contract.as_ref(),
-            selected: false,
-            link_highlight: None,
-            branch: branch_link(app, &app.session_id, entry.event()),
-            branch_provider_switch: branch_provider_switch(app, entry.event()),
-            // The preview shows the entry on its own, wherever it sits.
-            branch_follows_marker: false,
-            selected_branch: None,
-        });
+    let entry = app.preview_entry().map(|entry| EventEntry {
+        expanded: entry.expanded,
+        has_detail: entry.has_detail(),
+        contract: entry.contract.as_ref(),
+        branch: branch_link(app, &app.session_id, entry.event()),
+        branch_provider_switch: branch_provider_switch(app, entry.event()),
+        ..EventEntry::new(entry.event(), ui_version(entry.version()))
+    });
     let branch_log = branch_log(app);
     styra_ui::preview::PreviewView {
         entry,
@@ -89,26 +82,21 @@ fn branch_log(app: &App) -> Option<styra_ui::preview::BranchLog<'_>> {
                 .filter(|entry| app.timeline.event_is_visible(&entry.event))
                 .map(|entry| {
                     let branch = branch_link(app, target, &entry.event);
-                    styra_ui::event_list::EventEntry {
-                        event: &entry.event,
-                        // Drawn outside the list's row cache, so never compared.
-                        version: styra_ui::event_list::EntryVersion { id: 0, revision: 0 },
+                    EventEntry {
                         expanded: !app.timeline.all_events,
                         has_detail: match entry.event.branch_target() {
                             Some(_) => branch.message.is_some(),
                             None => crate::timeline::has_detail(&entry.event),
                         },
                         contract: entry.contract.as_ref(),
-                        selected: false,
-                        link_highlight: None,
                         branch,
                         branch_provider_switch: owned_branch_provider_switch(
                             app,
                             target,
                             &entry.event,
                         ),
-                        branch_follows_marker: false,
-                        selected_branch: None,
+                        // Drawn outside the list's row cache, so never compared.
+                        ..EventEntry::new(&entry.event, EntryVersion { id: 0, revision: 0 })
                     }
                 })
                 .collect(),

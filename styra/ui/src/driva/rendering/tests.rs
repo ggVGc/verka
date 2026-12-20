@@ -7,22 +7,8 @@ fn view<'a>(
 ) -> DrivaView<'a> {
     DrivaView {
         chrome: PanelChrome {
-            focused: true,
-            workspace: None,
-            worktree: None,
-            into: None,
-            source_branch: None,
-            parent: None,
-            agent: "codex".into(),
-            model: "gpt".into(),
             model_reported: false,
-            effort: None,
-            effort_reported: false,
-            status: "idle".into(),
-            status_tone: crate::chrome::StatusTone::Idle,
-            elapsed: None,
-            suffix: None,
-            session: None,
+            ..PanelChrome::test_fixture()
         },
         editable,
         mounts_editable: true,

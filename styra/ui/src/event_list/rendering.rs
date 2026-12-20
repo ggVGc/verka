@@ -1326,18 +1326,11 @@ pub fn message_rows(
     links: LinkDisplay,
 ) -> Vec<Line<'static>> {
     let entry = EventEntry {
-        event,
-        // Not rendered through the row cache, so never compared.
-        version: EntryVersion { id: 0, revision: 0 },
         expanded: true,
-        has_detail: false,
         contract,
-        selected: false,
-        link_highlight: None,
         branch,
-        branch_provider_switch: None,
-        branch_follows_marker: false,
-        selected_branch: None,
+        // Not rendered through the row cache, so never compared.
+        ..EventEntry::new(event, EntryVersion { id: 0, revision: 0 })
     };
     entry_rows(&entry, width, protocol, links)
 }
@@ -1464,18 +1457,10 @@ fn branch_children_rows(
     for (index, child) in children.iter().enumerate() {
         let more = index + 1 < children.len();
         let entry = EventEntry {
-            event: &event,
-            // Drawn as part of its parent's rows, which the cache keys on.
-            version: EntryVersion { id: 0, revision: 0 },
-            expanded: false,
-            has_detail: false,
-            contract: None,
             selected: *cursor == Some(1),
-            link_highlight: None,
             branch: child.clone(),
-            branch_provider_switch: None,
-            branch_follows_marker: false,
-            selected_branch: None,
+            // Drawn as part of its parent's rows, which the cache keys on.
+            ..EventEntry::new(&event, EntryVersion { id: 0, revision: 0 })
         };
         *cursor = cursor.map(|left| left.saturating_sub(1));
         let row = summary_line(&entry, SummaryContext::EventList, protocol);

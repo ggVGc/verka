@@ -1,9 +1,10 @@
 //! Shared framed-panel chrome used by main application views.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StatusTone {
     Pending,
     Running,
+    #[default]
     Idle,
     Background,
     Stopped(StopTone),
@@ -29,7 +30,7 @@ pub enum StopTone {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PanelChrome {
     pub focused: bool,
     pub workspace: Option<String>,
@@ -43,6 +44,8 @@ pub struct PanelChrome {
     /// Workspace's own checkout. `None` for a plain checkout, so the bar does
     /// not repeat what the Workspace name already said.
     pub worktree: Option<String>,
+    /// The interaction's checked-out branch, or `detached head`.
+    pub branch: Option<String>,
     /// The branch the worktree's work goes into, named after the worktree.
     /// `None` when there is no worktree to name it after.
     pub into: Option<String>,
@@ -57,6 +60,20 @@ pub struct PanelChrome {
     pub status_tone: StatusTone,
     pub elapsed: Option<String>,
     pub suffix: Option<String>,
+}
+
+#[cfg(all(test, feature = "renderer"))]
+impl PanelChrome {
+    pub(crate) fn test_fixture() -> Self {
+        Self {
+            focused: true,
+            agent: "codex".into(),
+            model: "gpt".into(),
+            model_reported: true,
+            status: "idle".into(),
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(feature = "renderer")]
