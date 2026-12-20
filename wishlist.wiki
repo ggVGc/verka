@@ -1,3 +1,8 @@
+- Easier way to copy quoted entries, such as scripts
+- Integration of worktree interaction without closing it:
+  - Mark integration point
+  - Create commit with message
+  - Rebase interaction worktree branch on base and continue working in it
 - Multi-repo workspace:
   - Often I wish to use one context for edits in multiple git repositories
   - Features such as diff views and snapshots should work as expected
