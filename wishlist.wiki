@@ -1,3 +1,5 @@
+- Rename interaction branching to forks
+- Forking a session into a new interaction in new worktree, based on workspace base branch (or other choice)
 - Easier way to copy quoted entries, such as scripts
 - Integration of worktree interaction without closing it:
   - Mark integration point
