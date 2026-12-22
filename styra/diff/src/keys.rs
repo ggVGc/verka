@@ -37,6 +37,72 @@ pub struct Binding {
     command: Command,
 }
 
+#[cfg(feature = "renderer")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Category {
+    Navigation,
+    Layout,
+    Appearance,
+    Search,
+    Commits,
+    Lines,
+    Reports,
+    Help,
+}
+
+#[cfg(feature = "renderer")]
+impl Binding {
+    pub(crate) fn category(&self) -> Category {
+        match self.command {
+            Command::View(
+                Action::Down
+                | Action::Up
+                | Action::NextFile
+                | Action::PreviousFile
+                | Action::FilesDown
+                | Action::FilesUp
+                | Action::ScrollDown
+                | Action::ScrollUp
+                | Action::HalfPageDown
+                | Action::HalfPageUp
+                | Action::First
+                | Action::Last
+                | Action::PanLeft
+                | Action::PanRight,
+            ) => Category::Navigation,
+            Command::View(
+                Action::ToggleLayout
+                | Action::ToggleFiles
+                | Action::ToggleFilesBelow
+                | Action::ToggleFileList
+                | Action::ToggleCompactDirs
+                | Action::ToggleThumbnail,
+            ) => Category::Layout,
+            Command::View(
+                Action::ToggleWords
+                | Action::ToggleGutterOnly
+                | Action::ToggleRemoved
+                | Action::ToggleUltraCompact
+                | Action::CycleTint,
+            ) => Category::Appearance,
+            Command::View(
+                Action::Search | Action::Find | Action::FindNext | Action::FindPrevious,
+            ) => Category::Search,
+            Command::ToggleCommits
+            | Command::View(Action::CycleChanges | Action::ToggleLayers | Action::ToggleInvolved) => {
+                Category::Commits
+            }
+            Command::OpenFile | Command::View(Action::ToggleLines | Action::TogglePreview) => {
+                Category::Lines
+            }
+            Command::GenerateReport | Command::ReportPage | Command::View(Action::ToggleReport) => {
+                Category::Reports
+            }
+            Command::ToggleHelp | Command::Toggle | Command::ClearFilterOrClose => Category::Help,
+        }
+    }
+}
+
 const fn bind(
     codes: &'static [KeyCode],
     label: &'static str,

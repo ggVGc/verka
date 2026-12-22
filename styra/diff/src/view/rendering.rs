@@ -1,5 +1,6 @@
 use super::*;
 use crate::files::{filtered_file_diffs, FileChange, FileDiff};
+use crate::keys::{Category, BINDINGS};
 use crate::layers::Layers;
 use crate::report::{Described, ReportPage, ReportState};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -1124,26 +1125,44 @@ fn render_commits(frame: &mut Frame, commits: &crate::state::Commits, area: Rect
 }
 
 fn render_shortcut_legend(frame: &mut Frame, view: &CheckoutDiffView<'_>, area: Rect, scroll: u16) {
-    let rows: Vec<Line<'_>> = view
-        .host_shortcuts
-        .iter()
-        .copied()
-        .chain(
-            crate::keys::BINDINGS
+    let heading = Style::default()
+        .fg(theme::ACCENT)
+        .add_modifier(Modifier::BOLD);
+    let shortcut = |(label, description)| {
+        Line::from(vec![
+            Span::styled(format!("  {label}  "), Style::default().fg(theme::ACCENT)),
+            Span::raw(description),
+        ])
+    };
+    let mut rows = Vec::new();
+    if !view.host_shortcuts.is_empty() {
+        rows.push(Line::styled("Styra session", heading));
+        rows.extend(view.host_shortcuts.iter().copied().map(shortcut));
+    }
+    for (category, title) in [
+        (Category::Navigation, "Navigation"),
+        (Category::Layout, "Layout and file list"),
+        (Category::Appearance, "Diff appearance"),
+        (Category::Search, "Search and filter"),
+        (Category::Commits, "Commits and staged changes"),
+        (Category::Lines, "Line selection and editing"),
+        (Category::Reports, "Edit reports"),
+        (Category::Help, "Help and closing"),
+    ] {
+        if category == Category::Reports && view.report.is_none() {
+            continue;
+        }
+        if !rows.is_empty() {
+            rows.push(Line::default());
+        }
+        rows.push(Line::styled(title, heading));
+        rows.extend(
+            BINDINGS
                 .iter()
-                .filter(|binding| {
-                    view.report.is_some()
-                        || !matches!(binding.label, "E" | "e (per-file view)" | "o")
-                })
-                .map(|binding| (binding.label, binding.description)),
-        )
-        .map(|(label, description)| {
-            Line::from(vec![
-                Span::styled(format!("{label}  "), Style::default().fg(theme::ACCENT)),
-                Span::raw(description),
-            ])
-        })
-        .collect();
+                .filter(|binding| binding.category() == category)
+                .map(|binding| shortcut((binding.label, binding.description))),
+        );
+    }
     let block = Block::bordered().title(" Shortcuts · ? / Esc: close · ↑/↓: scroll ");
     let inner = block.inner(area);
     let paragraph = Paragraph::new(rows).wrap(Wrap { trim: false });

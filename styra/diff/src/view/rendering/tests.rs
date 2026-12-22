@@ -27,14 +27,59 @@ fn shortcut_rows_only_appear_in_the_legend() {
         if help.is_some() {
             assert!(output.contains("Shortcuts"), "{output}");
             if help == Some(0) {
-                assert!(output.contains("toggle unified / side-by-side"), "{output}");
+                assert!(output.contains("Navigation"), "{output}");
+                assert!(output.contains("next file (per-file view)"), "{output}");
             } else {
+                assert!(output.contains("Help and closing"), "{output}");
                 assert!(output.contains("close the diff"), "{output}");
             }
         } else {
             assert!(!output.contains("s:"), "{output}");
             assert!(!output.contains("v: edit file"), "{output}");
             assert!(output.contains("fn c()"), "{output}");
+        }
+    }
+}
+
+#[test]
+fn shortcut_legend_groups_bindings_and_omits_unavailable_sections() {
+    let report = ReportState::default();
+    for with_session in [false, true] {
+        let buffer = draw_frame(180, 90, |frame| {
+            let mut view = CheckoutDiffView::unread(Block::bordered());
+            view.diff = Ok(DIFF);
+            view.help = Some(0);
+            if with_session {
+                view.report = Some(&report);
+                view.host_shortcuts = &[("u", "toggle selected turn / full checkout diff")];
+            }
+            render(frame, &view, frame.area());
+        });
+        let output: String = buffer.content().iter().map(|cell| cell.symbol()).collect();
+        let mut sections = vec![
+            ("Navigation", "next file (per-file view)"),
+            ("Layout and file list", "toggle unified / side-by-side"),
+            ("Diff appearance", "toggle word highlights"),
+            ("Search and filter", "filter diff files by name"),
+            ("Commits and staged changes", "open / close commits"),
+            ("Line selection and editing", "select lines"),
+        ];
+        if with_session {
+            sections.insert(
+                0,
+                ("Styra session", "toggle selected turn / full checkout diff"),
+            );
+            sections.push(("Edit reports", "describe each file's edits"));
+        } else {
+            assert!(!output.contains("Styra session"), "{output}");
+            assert!(!output.contains("Edit reports"), "{output}");
+            assert!(!output.contains("describe each file's edits"), "{output}");
+        }
+        sections.push(("Help and closing", "show / hide the shortcut legend"));
+        let mut offset = 0;
+        for (heading, binding) in sections {
+            offset += output[offset..].find(heading).expect(heading);
+            offset += output[offset..].find(binding).expect(binding);
         }
     }
 }
