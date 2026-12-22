@@ -131,7 +131,7 @@ pub const SELECTED_ROW_BACKGROUND: Color = palette::FAINT_ORANGE;
 pub const FLASHED_ROW_BACKGROUND: Color = palette::RULE_GRAY;
 /// The name on the navigator's cursor row, whatever its status, and the text
 /// of the event list's selected entry: apart from the colors around them.
-pub const SELECTED_LIVE_INTERACTION_TEXT: Color = palette::RED_FG;
+pub const SELECTED_LIVE_INTERACTION_TEXT: Color = palette::BRIGHT_YELLOW;
 pub const SELECTED_INTERACTION_TEXT: Color = palette::YELLOW_WHITE;
 /// The name of the file selected in a diff's file tree: white with a slight
 /// pink tint, set apart from the other names without shouting.
@@ -218,7 +218,7 @@ pub const SUBORDINATE_TEXT: Color = MUTED_TEXT;
 pub const SELECTION_MARKER: Color = palette::BRIGHT_YELLOW;
 /// The glyph at the head of the interaction log's selected entry: red rather
 /// than [`SELECTION_MARKER`], so the cursor is easy to find down the log.
-pub const SELECTED_ENTRY_MARKER: Color = palette::COMFORTABLE_RED;
+pub const SELECTED_ENTRY_MARKER: Color = palette::BRIGHT_YELLOW;
 /// The focused Markdown link: visible without the hard yellow used for a row
 /// cursor, since it sits directly behind the link's own syntax styling.
 pub const LINK_HIGHLIGHT_BACKGROUND: Color = palette::MUTED_WINE;
