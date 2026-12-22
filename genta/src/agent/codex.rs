@@ -25,6 +25,7 @@ const EXECUTABLE: &str = "codex";
 /// operators at all, and the `gpt-daybreak-*` pair are cyber-specialty
 /// variants rather than general coding models.
 const MODELS: &[ModelSpec] = &[
+    current("gpt-6.3-astra"),
     current("gpt-6.2-astra"),
     current("gpt-6.2-sol"),
     current("gpt-6.1-sol"),
