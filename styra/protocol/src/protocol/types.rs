@@ -89,7 +89,10 @@ pub struct RebaseStatus {
 
 /// A durable Styra Workspace, which groups provider Sessions that operate on
 /// the same host directory.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Default` is an empty placeholder, there so fixtures can name only the
+/// fields they care about; no real Workspace looks like it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSummary {
     /// The Workspace directory name and stable wire identifier.
     pub id: String,
@@ -112,6 +115,11 @@ pub struct WorkspaceSummary {
     /// Millisecond timestamp of the most recent explicit access.
     #[serde(default)]
     pub last_accessed_at_ms: u64,
+    /// Millisecond timestamp of the most recent operator message to any of
+    /// its Interactions, kept after that Interaction closes so the Workspace
+    /// holds its place in the live list. Zero when none has been recorded.
+    #[serde(default)]
+    pub last_interaction_at_ms: u64,
     /// The Workspace's standing sandbox policy: what every launch here starts
     /// from before an individual launch adds to it. Empty until an operator
     /// stores one.

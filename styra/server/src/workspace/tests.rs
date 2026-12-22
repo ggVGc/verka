@@ -352,3 +352,33 @@ fn a_directory_finds_the_innermost_workspace_over_it() {
     std::fs::remove_dir_all(host).ok();
     std::fs::remove_dir_all(elsewhere).ok();
 }
+
+#[test]
+fn the_latest_interaction_time_is_kept_and_only_moves_forward() {
+    let store = temp_dir("interaction-store");
+    let host = temp_dir("interaction-host");
+    let workspace = create(&store, &host, None).unwrap();
+    assert_eq!(workspace.last_interaction_at_ms, 0);
+
+    record_interaction(&workspace.path, 200).unwrap();
+    assert_eq!(
+        get(&store, &workspace.id).unwrap().last_interaction_at_ms,
+        200
+    );
+    // A report older than the stored time leaves it alone.
+    record_interaction(&workspace.path, 100).unwrap();
+    assert_eq!(
+        get(&store, &workspace.id).unwrap().last_interaction_at_ms,
+        200
+    );
+    // Other metadata writes keep it.
+    access(&store, &workspace.id).unwrap();
+    rename(&store, &workspace.id, Some("renamed")).unwrap();
+    assert_eq!(
+        get(&store, &workspace.id).unwrap().last_interaction_at_ms,
+        200
+    );
+
+    std::fs::remove_dir_all(store).unwrap();
+    std::fs::remove_dir_all(host).unwrap();
+}

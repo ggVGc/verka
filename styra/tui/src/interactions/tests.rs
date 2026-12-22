@@ -1531,6 +1531,48 @@ fn entries_are_grouped_by_workspace_in_item_order() {
     assert_walk_follows_display(&live, workspace);
 }
 
+/// Workspaces are ordered by their latest interaction, and keep that place
+/// when the Interaction that set it closes and leaves the listing.
+#[test]
+fn a_workspace_keeps_its_place_when_its_latest_interaction_closes() {
+    let at = |id: &str, workspace: &str, message_at_ms: u64| {
+        let mut row = interaction(id, InteractionActivity::Pending);
+        row.workspace_id = workspace.into();
+        row.last_user_message_at_ms = message_at_ms;
+        row
+    };
+    let mut live = LiveInteractions::default();
+    live.open(
+        vec![
+            at("a-latest", "a", 300),
+            at("b-middle", "b", 200),
+            at("a-old", "a", 100),
+        ],
+        vec![],
+    );
+    assert_eq!(shown(&live, None), ["a-latest", "a-old", "b-middle"]);
+
+    // `a-latest` closes: `a` stays ahead of `b`, though its remaining row is
+    // older than `b`'s.
+    live.refresh(vec![at("b-middle", "b", 200), at("a-old", "a", 100)]);
+    assert_eq!(shown(&live, None), ["a-old", "b-middle"]);
+    assert_walk_follows_display(&live, None);
+
+    // A fresh client learns the same from the Workspace's stored time.
+    let mut fresh = LiveInteractions::default();
+    let mut workspace_a = crate::workspace::tests::workspace("a", None, "/a");
+    workspace_a.last_interaction_at_ms = 300;
+    fresh.open(
+        vec![at("b-middle", "b", 200), at("a-old", "a", 100)],
+        vec![workspace_a],
+    );
+    assert_eq!(shown(&fresh, None), ["a-old", "b-middle"]);
+
+    // Newer work elsewhere still moves ahead.
+    live.refresh(vec![at("b-middle", "b", 400), at("a-old", "a", 100)]);
+    assert_eq!(shown(&live, None), ["b-middle", "a-old"]);
+}
+
 #[test]
 fn workspace_jumps_walk_the_first_entry_of_each_group() {
     let mut other_pending = interaction("other-pending", InteractionActivity::Pending);

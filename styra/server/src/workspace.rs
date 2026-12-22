@@ -25,6 +25,10 @@ struct WorkspaceMeta {
     created_at_ms: u64,
     #[serde(default)]
     last_accessed_at_ms: Option<u64>,
+    /// When an operator last sent a message to any of this Workspace's
+    /// Interactions. Absent until one has been recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_interaction_at_ms: Option<u64>,
     /// The Workspace's standing sandbox policy. Absent in metadata written
     /// before Workspaces carried one, which reads as the empty policy: every
     /// launch there then runs on its own inputs alone, exactly as it did.
@@ -89,6 +93,7 @@ pub fn create_with_repository(
         git_repository: git_repository.clone(),
         created_at_ms,
         last_accessed_at_ms: Some(created_at_ms),
+        last_interaction_at_ms: None,
         launch: LaunchPolicy::default(),
     };
     write_meta(&path, &meta)?;
@@ -102,6 +107,7 @@ pub fn create_with_repository(
         age: "just now".into(),
         created_at_ms,
         last_accessed_at_ms: created_at_ms,
+        last_interaction_at_ms: 0,
         launch: LaunchPolicy::default(),
     })
 }
@@ -226,6 +232,25 @@ pub fn access(store_root: &Path, id: &str) -> Result<WorkspaceSummary> {
     summary_from_meta(&path, meta, now_ms())
 }
 
+/// Record that an operator sent a message to an Interaction in the Workspace
+/// at `directory` (see [`workspace_dir`]) at `at_ms`. The stored time only
+/// moves forward, so a late or out-of-order report cannot pull it back.
+pub fn record_interaction(directory: &Path, at_ms: u64) -> Result<()> {
+    // Messages to several Interactions of one Workspace arrive on separate
+    // threads; serialize the read-modify-write so none is lost.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut meta = read_meta(directory)?;
+    if meta
+        .last_interaction_at_ms
+        .is_some_and(|stored| stored >= at_ms)
+    {
+        return Ok(());
+    }
+    meta.last_interaction_at_ms = Some(at_ms);
+    write_meta(directory, &meta)
+}
+
 /// Mark a Workspace unavailable, preserving all of its files.
 pub fn delete(store_root: &Path, id: &str) -> Result<WorkspaceSummary> {
     let path = workspace_dir(store_root, id);
@@ -277,6 +302,7 @@ fn summary_from_meta(path: &Path, meta: WorkspaceMeta, now: u64) -> Result<Works
         age: humanize_age(now, meta.created_at_ms),
         created_at_ms: meta.created_at_ms,
         last_accessed_at_ms,
+        last_interaction_at_ms: meta.last_interaction_at_ms.unwrap_or(0),
         launch: meta.launch,
     })
 }

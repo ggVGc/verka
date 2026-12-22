@@ -53,6 +53,12 @@ pub struct LiveInteractions {
     pub expand_selected: bool,
     pub items: Vec<InteractionSummary>,
     pub workspaces: Vec<WorkspaceSummary>,
+    /// The latest operator message (or creation, before any) this client has
+    /// seen on any row of each Workspace, kept after that row leaves the
+    /// listing. Together with [`WorkspaceSummary::last_interaction_at_ms`] it
+    /// orders the Workspace groups, so closing a Workspace's latest
+    /// Interaction does not move the Workspace.
+    workspace_latest: HashMap<String, u64>,
     /// The one client-side index of operator-facing Session names. Interaction
     /// rows and the current screen both resolve through this map instead of
     /// retaining independent copies that a rename has to keep synchronized.
@@ -184,6 +190,13 @@ impl LiveInteractions {
         self.note_arrivals(&items);
         let names_changed = self.take_names(&mut items);
         sort_interactions(&mut items);
+        for interaction in &items {
+            let latest = self
+                .workspace_latest
+                .entry(interaction.workspace_id.clone())
+                .or_default();
+            *latest = (*latest).max(last_message_or_creation_ms(interaction));
+        }
         let changed = self.items != items || names_changed;
         self.items = items;
         // An entry another client closed cannot be loaded, and a cursor left
@@ -578,7 +591,22 @@ impl LiveInteractions {
     /// [`DisplayRow`]. A branch whose source is not shown — closed, hidden as
     /// completed, or out of scope — stands at the root.
     pub fn display_rows(&self, current: &str, workspace_id: Option<&str>) -> Vec<DisplayRow> {
-        display_tree(&self.items, self.visible_indices(current, workspace_id))
+        display_tree(
+            &self.items,
+            self.visible_indices(current, workspace_id),
+            &self.workspace_order(),
+        )
+    }
+
+    /// When each Workspace was last interacted with, as far as this client or
+    /// the server knows: what orders the navigator's Workspace groups.
+    fn workspace_order(&self) -> HashMap<String, u64> {
+        let mut latest = self.workspace_latest.clone();
+        for workspace in &self.workspaces {
+            let at = latest.entry(workspace.id.clone()).or_default();
+            *at = (*at).max(workspace.last_interaction_at_ms);
+        }
+        latest
     }
 
     /// Every Interaction the `n`/`N` steps may visit, in display order. In
@@ -593,7 +621,7 @@ impl LiveInteractions {
         let candidates = (0..self.items.len())
             .filter(|index| self.in_workspace_scope(&self.items[*index], workspace_id))
             .collect();
-        display_tree(&self.items, candidates)
+        display_tree(&self.items, candidates, &self.workspace_order())
             .into_iter()
             .map(|row| row.index)
             .collect()
@@ -1188,7 +1216,7 @@ impl LiveInteractions {
             shown.push(hidden);
             shown.sort_unstable();
         }
-        let order = display_tree(&self.items, shown)
+        let order = display_tree(&self.items, shown, &self.workspace_order())
             .into_iter()
             .map(|row| row.index)
             .collect::<Vec<_>>();
@@ -1318,17 +1346,42 @@ fn first_live_where(
     })
 }
 
-/// `visible` re-ordered so each Workspace's entries are contiguous, in the
-/// order the Workspaces themselves first appear, each group keeping the item
-/// order: the groups the navigator lays out under its Workspace headings.
-fn grouped_by_workspace(interactions: &[InteractionSummary], visible: Vec<usize>) -> Vec<usize> {
+/// `visible` re-ordered so each Workspace's entries are contiguous, each
+/// group keeping the item order: the groups the navigator lays out under its
+/// Workspace headings.
+///
+/// Workspaces are ordered by when they were last interacted with — the later
+/// of `workspace_latest` and their visible entries — so a Workspace keeps its
+/// place when its latest Interaction closes or is filtered out. Ties keep the
+/// order in which the Workspaces first appear.
+fn grouped_by_workspace(
+    interactions: &[InteractionSummary],
+    visible: Vec<usize>,
+    workspace_latest: &HashMap<String, u64>,
+) -> Vec<usize> {
+    let mut latest: HashMap<&str, u64> = HashMap::new();
+    for index in &visible {
+        let interaction = &interactions[*index];
+        let at = latest
+            .entry(interaction.workspace_id.as_str())
+            .or_insert_with(|| {
+                workspace_latest
+                    .get(&interaction.workspace_id)
+                    .copied()
+                    .unwrap_or(0)
+            });
+        *at = (*at).max(last_message_or_creation_ms(interaction));
+    }
     let mut ordered = visible.clone();
     // The sort is stable, so each group keeps the item order.
     ordered.sort_by_cached_key(|index| {
         let workspace_id = &interactions[*index].workspace_id;
-        visible
-            .iter()
-            .position(|other| &interactions[*other].workspace_id == workspace_id)
+        (
+            std::cmp::Reverse(latest[workspace_id.as_str()]),
+            visible
+                .iter()
+                .position(|other| &interactions[*other].workspace_id == workspace_id),
+        )
     });
     ordered
 }
@@ -1376,8 +1429,12 @@ pub struct DisplayRow {
 /// and names its source instead. A malformed loop of origins has no root, so
 /// its entries are placed at the root in their existing order rather than
 /// lost.
-fn display_tree(interactions: &[InteractionSummary], visible: Vec<usize>) -> Vec<DisplayRow> {
-    let ordered = grouped_by_workspace(interactions, visible);
+fn display_tree(
+    interactions: &[InteractionSummary],
+    visible: Vec<usize>,
+    workspace_latest: &HashMap<String, u64>,
+) -> Vec<DisplayRow> {
+    let ordered = grouped_by_workspace(interactions, visible, workspace_latest);
     let mut out = Vec::with_capacity(ordered.len());
     for rows in ordered.chunk_by(|left, right| {
         interactions[*left].workspace_id == interactions[*right].workspace_id

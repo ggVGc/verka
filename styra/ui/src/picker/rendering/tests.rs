@@ -179,13 +179,12 @@ fn workspace_summary(id: &str, name: &str, session_count: usize) -> WorkspaceSum
         id: id.into(),
         name: Some(name.into()),
         host_path: PathBuf::from(format!("/home/op/{id}")),
-        git_repository: None,
         path: PathBuf::from(format!("/state/workspaces/{id}")),
         session_count,
         age: "2h ago".into(),
         created_at_ms: 1,
         last_accessed_at_ms: 1,
-        launch: Default::default(),
+        ..WorkspaceSummary::default()
     }
 }
 

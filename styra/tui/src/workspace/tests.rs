@@ -1,17 +1,18 @@
 use super::*;
 
+/// The TUI tests' one Workspace fixture. Tests that need other values
+/// override them with struct update syntax, so a new field is added here (or
+/// left to `Default`) rather than in every test module.
 pub(crate) fn workspace(id: &str, name: Option<&str>, host_path: &str) -> WorkspaceSummary {
     WorkspaceSummary {
         id: id.into(),
         name: name.map(str::to_owned),
         host_path: host_path.into(),
-        git_repository: None,
         path: format!("/state/workspaces/{id}").into(),
-        session_count: 0,
         age: "now".into(),
         created_at_ms: 1,
         last_accessed_at_ms: 1,
-        launch: Default::default(),
+        ..WorkspaceSummary::default()
     }
 }
 

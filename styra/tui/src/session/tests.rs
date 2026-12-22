@@ -99,18 +99,7 @@ fn replayed_diagnostic_errors_do_not_raise_new_notices() {
 }
 
 fn workspace(id: &str, host_path: &str) -> WorkspaceSummary {
-    WorkspaceSummary {
-        id: id.into(),
-        name: None,
-        host_path: host_path.into(),
-        git_repository: None,
-        path: format!("/state/workspaces/{id}").into(),
-        session_count: 0,
-        age: "now".into(),
-        created_at_ms: 1,
-        last_accessed_at_ms: 1,
-        launch: Default::default(),
-    }
+    crate::workspace::tests::workspace(id, None, host_path)
 }
 
 fn summary(id: &str, created_at_ms: u64, last_event_at_ms: Option<u64>) -> SessionSummary {

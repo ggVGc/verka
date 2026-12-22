@@ -912,6 +912,9 @@ M.types.Health = {
 
 --- A durable Styra Workspace, which groups provider Sessions that operate on
 --- the same host directory.
+---
+--- `Default` is an empty placeholder, there so fixtures can name only the
+--- fields they care about; no real Workspace looks like it.
 M.types.WorkspaceSummary = {
   kind = "struct",
   fields = {
@@ -924,6 +927,7 @@ M.types.WorkspaceSummary = {
     { name = "age", required = true, type = { kind = "string" } },
     { name = "created_at_ms", required = true, type = { kind = "number", integer = true } },
     { name = "last_accessed_at_ms", required = false, type = { kind = "number", integer = true } },
+    { name = "last_interaction_at_ms", required = false, type = { kind = "number", integer = true } },
     { name = "launch", required = false, type = { kind = "ref", name = "LaunchPolicy" } },
   },
 }

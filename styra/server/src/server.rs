@@ -1558,6 +1558,24 @@ impl ManagedInteraction {
         Ok(())
     }
 
+    /// Date an operator message just sent, here and on the owning Workspace,
+    /// which keeps it after this Interaction closes so the Workspace holds its
+    /// place in the live list.
+    fn note_user_message(&self) {
+        let at_ms = journal::now_ms();
+        self.last_user_message_at_ms.store(at_ms, Ordering::Release);
+        // The Session lives at `<workspace>/sessions/<id>`.
+        let Some(workspace) = self.session_path.parent().and_then(Path::parent) else {
+            return;
+        };
+        if let Err(error) = crate::workspace::record_interaction(workspace, at_ms) {
+            eprintln!(
+                "styra-server: recording Workspace interaction time for {}: {error:#}",
+                self.interaction.session_id()
+            );
+        }
+    }
+
     fn send(&self, text: &str) -> Result<()> {
         if !self.activity.activity().accepting() {
             anyhow::bail!(
@@ -1567,8 +1585,7 @@ impl ManagedInteraction {
         }
         self.snapshot(journal::SnapshotMoment::BeforeMessage);
         self.interaction.send(text)?;
-        self.last_user_message_at_ms
-            .store(journal::now_ms(), Ordering::Release);
+        self.note_user_message();
         Ok(())
     }
 
@@ -1592,8 +1609,7 @@ impl ManagedInteraction {
         self.snapshot(journal::SnapshotMoment::BeforeMessage);
         self.interaction
             .send_with_selection(&text, Some(&self.selection()))?;
-        self.last_user_message_at_ms
-            .store(journal::now_ms(), Ordering::Release);
+        self.note_user_message();
         // The server accepts the turn before the provider echoes its
         // UserMessage event. Date it here so a client that attaches in that
         // interval still sees when this work actually started.
