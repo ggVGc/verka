@@ -89,9 +89,7 @@ impl Binding {
                 Action::Search | Action::Find | Action::FindNext | Action::FindPrevious,
             ) => Category::Search,
             Command::ToggleCommits
-            | Command::View(Action::CycleChanges | Action::ToggleLayers | Action::ToggleInvolved) => {
-                Category::Commits
-            }
+            | Command::View(Action::ToggleLayers | Action::ToggleInvolved) => Category::Commits,
             Command::OpenFile | Command::View(Action::ToggleLines | Action::TogglePreview) => {
                 Category::Lines
             }

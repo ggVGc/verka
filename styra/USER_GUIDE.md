@@ -430,7 +430,8 @@ last message. Otherwise, `Enter`
 folds the selected event; `O` expands only it, `z R` expands all, `z M`
 collapses all, and `m` hides/shows minor events. With a preview open, side or
 full-screen, `↑`/`↓` scroll it ten lines and `PgUp`/`PgDn` half its height;
-in the full-screen preview `j`/`k` scroll too. What a turn changed is shown
+in the full-screen preview `j`/`k` scroll too. On a command, the preview shows
+the command and its whole output, a blank line between them. What a turn changed is shown
 by the diff pane rather than the preview: with the diff pane open (`d`), `u`
 switches it to the selected message's turn — the same stretch
 `e` lists — with the message that started the turn above the diff, and back to

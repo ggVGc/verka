@@ -2,7 +2,9 @@ use super::*;
 
 use crate::code::code_block_lines;
 use crate::diff::diff_block_lines;
-use crate::event_list::{summary_line, wrap_rendered, EventEntry, SummaryContext};
+use crate::event_list::{
+    summary_line, suspicious_shell_success, wrap_rendered, EventEntry, SummaryContext,
+};
 use crate::footer::message_text_color;
 use crate::markdown::{markdown_block_render, LinkDisplay};
 use crate::theme;
@@ -127,6 +129,17 @@ pub fn preview_lines(view: &PreviewView<'_>, width: usize) -> Vec<Line<'static>>
         lines.extend(branch_log_lines(log, width, view.links));
         return lines;
     }
+    // A command's row is cut short in the list; the preview shows the command
+    // and its output whole, a blank line between them.
+    if entry.event.tag() == "shell" {
+        lines.extend(detail_lines(
+            entry.event,
+            view.protocol,
+            view.links,
+            suspicious_shell_success(entry.event),
+        ));
+        return lines;
+    }
     // The list row already shows the entry's content; what the preview adds
     // for it is still to be decided.
     lines.push(Line::from(Span::styled(
@@ -137,7 +150,7 @@ pub fn preview_lines(view: &PreviewView<'_>, width: usize) -> Vec<Line<'static>>
 }
 
 /// What the preview shows for an entry that is neither a file change, a
-/// branch marker nor an answer.
+/// branch marker, a command nor an answer.
 pub const ENTRY_PLACEHOLDER: &str = "nothing more to preview for this entry yet";
 
 /// An event's text in full — a message's Markdown, say — for a host to show
@@ -147,6 +160,17 @@ pub fn message_lines(
     event: &AgentEvent,
     protocol: Protocol,
     links: LinkDisplay,
+) -> Vec<Line<'static>> {
+    detail_lines(event, protocol, links, false)
+}
+
+/// One event's presented detail blocks, a blank line between each. Code is
+/// tinted as suspicious when a successful command's output suggests it failed.
+fn detail_lines(
+    event: &AgentEvent,
+    protocol: Protocol,
+    links: LinkDisplay,
+    suspicious: bool,
 ) -> Vec<Line<'static>> {
     let color = message_text_color(event.tag());
     let mut lines = Vec::new();
@@ -170,7 +194,7 @@ pub fn message_lines(
                 .lines
             }
             DetailBlock::Code { language, text } => {
-                code_block_lines(&text, language.as_deref(), color, false, DETAIL_INDENT)
+                code_block_lines(&text, language.as_deref(), color, suspicious, DETAIL_INDENT)
             }
         });
     }
