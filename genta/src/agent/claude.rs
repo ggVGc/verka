@@ -23,30 +23,16 @@ use std::path::Path;
 const MODELS: &[ModelSpec] = &[
     model("claude-fable-5-1", EFFORTS),
     model("claude-fable-5", EFFORTS),
+    model("claude-opus-5-6", EFFORTS),
     model("claude-opus-5-5", EFFORTS),
     model("claude-opus-5", EFFORTS),
     model("claude-opus-4-8", EFFORTS),
     model("claude-opus-4-7", EFFORTS),
     model("claude-opus-4-6", EFFORTS_WITHOUT_XHIGH),
-    ModelSpec {
-        id: "claude-opus-4-5-20251101",
-        aliases: &["claude-opus-4-5"],
-        efforts: EFFORTS_CLASSIC,
-    },
     model("claude-sonnet-5-5", EFFORTS),
     model("claude-sonnet-5", EFFORTS),
     model("claude-sonnet-4-6", EFFORTS_WITHOUT_XHIGH),
-    // Sonnet 4.5 and Haiku 4.5 predate the effort parameter and reject it.
-    ModelSpec {
-        id: "claude-sonnet-4-5-20250929",
-        aliases: &["claude-sonnet-4-5"],
-        efforts: &[],
-    },
-    ModelSpec {
-        id: "claude-haiku-4-5-20251001",
-        aliases: &["claude-haiku-4-5"],
-        efforts: &[],
-    },
+    model("claude-haiku-5-5", EFFORTS),
 ];
 
 /// A catalog entry known only by its own id.
