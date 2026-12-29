@@ -1093,7 +1093,7 @@ fn render_commits(frame: &mut Frame, commits: &crate::state::Commits, area: Rect
     let (block, text, selected) = if commits.focused {
         (
             block
-                .title(" Commits · j/k: preview · Enter: patch · Esc: all changes ")
+                .title(" Commits · j/k: preview · ↑/↓: scroll · Enter: patch · Esc: all changes ")
                 .border_type(BorderType::Thick)
                 .border_style(
                     Style::default()

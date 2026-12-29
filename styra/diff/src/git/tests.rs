@@ -42,7 +42,17 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
     assert!(patch.contains("first.txt"));
     assert!(!patch.contains("second.txt"));
     assert!(!patch.contains("dirty.txt"));
+    // The arrows scroll the patch, leaving the list its keys and its commit.
+    view.scroll.note_limit(100);
+    view.scroll.note_viewport(30);
     press(&mut view, KeyCode::Down);
+    assert_eq!(view.scroll.offset, 10);
+    assert_eq!(view.commits.selected, 1);
+    press(&mut view, KeyCode::Up);
+    assert_eq!(view.scroll.offset, 0);
+    assert_eq!(view.commits.selected, 1);
+    assert!(view.commits.focused);
+    press(&mut view, KeyCode::Char('j'));
     assert!(view.diff.as_deref().unwrap().contains("second.txt"));
     assert!(!view.diff.as_deref().unwrap().contains("first.txt"));
 

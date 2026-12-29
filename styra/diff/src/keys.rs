@@ -131,7 +131,7 @@ const fn bind_ctrl(
 
 /// Every key the view answers, in the order a reference lists them.
 pub const BINDINGS: &[Binding] = &[
-    bind(&[KeyCode::Char('h')], "h", "open / close commits (j/k: preview, Enter: focus patch, Tab: focus list, Esc: all changes)", Command::ToggleCommits),
+    bind(&[KeyCode::Char('h')], "h", "open / close commits (j/k: preview, ↑/↓: scroll patch, Enter: focus patch, Tab: focus list, Esc: all changes)", Command::ToggleCommits),
 
     bind(
         &[KeyCode::Char('?')],
@@ -522,8 +522,11 @@ impl CheckoutDiff {
             let selected = self.commits.selected;
             let last = self.commits.entries.len();
             match key.code {
-                KeyCode::Down | KeyCode::Char('j') => self.select_commit((selected + 1).min(last)),
-                KeyCode::Up | KeyCode::Char('k') => self.select_commit(selected.saturating_sub(1)),
+                // The arrows scroll the patch, as they do without the list.
+                KeyCode::Down => self.apply(Action::ScrollDown),
+                KeyCode::Up => self.apply(Action::ScrollUp),
+                KeyCode::Char('j') => self.select_commit((selected + 1).min(last)),
+                KeyCode::Char('k') => self.select_commit(selected.saturating_sub(1)),
                 KeyCode::PageDown => self.select_commit(selected.saturating_add(5).min(last)),
                 KeyCode::PageUp => self.select_commit(selected.saturating_sub(5)),
                 KeyCode::Char('g') => self.select_commit(0),

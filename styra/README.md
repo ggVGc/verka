@@ -287,8 +287,8 @@ standard input: `git show | styra-diff -p -`), opening its files from `DIR`.
 The view's keys live in that crate too, so both answer them the same way;
 while the view is open in Styra its navigation keys act, and Esc closes it.
 `h` opens the checkout diff's commit list, oldest first, between the comparison
-base and HEAD. `j`/`k` or the arrows preview only the focused commit's changes;
-Enter returns focus to the patch and Tab returns to the list. Select “All
+base and HEAD. `j`/`k` preview only the focused commit's changes, and the up/down
+arrows scroll the patch; Enter returns focus to the patch and Tab returns to the list. Select “All
 changes”, press Esc, or close the list with `h` to restore the full comparison,
 including uncommitted changes. Merge commits show their changes against their
 first parent. Supplied patches and snapshot tree baselines have no commit history.
