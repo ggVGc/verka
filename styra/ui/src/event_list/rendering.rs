@@ -304,7 +304,21 @@ pub fn render(frame: &mut Frame, view: &EventListView<'_>, area: Rect) -> EventL
         )
     } else if view.anchor == ListAnchor::Centered {
         selection_center_anchor(position, &mut items, viewport_height)
-    } else if let Some(kept) = (view.anchor == ListAnchor::Kept)
+    } else if let Some(end) = (view.anchor == ListAnchor::FromBelow)
+        .then_some(selected)
+        .flatten()
+        .and_then(|selected| {
+            from_below_anchor(
+                requested_offset,
+                requested_row_offset,
+                selected,
+                &mut items,
+                viewport_height,
+            )
+        })
+    {
+        end
+    } else if let Some(kept) = matches!(view.anchor, ListAnchor::Kept | ListAnchor::FromBelow)
         .then_some(anchored_position)
         .flatten()
         .and_then(|selected| {
@@ -490,6 +504,29 @@ fn kept_anchor(
         selection_top_anchor(Some(selected), heights, viewport_height - height)
     };
     Some((offset, row_offset).max(required))
+}
+
+/// Where the view goes for a selection stepped up onto from below that is
+/// taller than the pane: its last rows fill the pane, unless the view already
+/// begins further up within it. `None` when the whole entry fits, which is
+/// then placed as after any other move.
+fn from_below_anchor(
+    offset: usize,
+    row_offset: usize,
+    selected: usize,
+    heights: &mut impl Heights,
+    viewport_height: usize,
+) -> Option<(usize, usize)> {
+    let hidden = heights.height(selected).saturating_sub(viewport_height);
+    if hidden == 0 {
+        return None;
+    }
+    let row_offset = if offset == selected {
+        row_offset.min(hidden)
+    } else {
+        hidden
+    };
+    Some((selected, row_offset))
 }
 
 /// How many rows of the view, anchored at `offset` and `row_offset`, are

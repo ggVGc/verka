@@ -153,6 +153,11 @@ pub enum ListAnchor {
     /// summary line is on screen, instead of re-applying scrolloff: moving
     /// between entries does not scroll.
     Kept,
+    /// The selection just stepped up onto this entry from the one below. As
+    /// [`Self::Kept`], but an entry too tall for the viewport shows its last
+    /// rows rather than its first. Good for one frame: from then on, which of
+    /// its rows show is up to scrolling.
+    FromBelow,
     /// Place the selected entry in the middle of the viewport, so its
     /// immediate history remains readable above it.
     Centered,

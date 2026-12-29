@@ -1461,7 +1461,9 @@ impl App {
 
     /// Move to the previous visible entry; see [`Self::select_next_line`].
     /// Stepping up onto a marker lands on the last of its branches, and an
-    /// entry cut off at the top of the view is first scrolled up into it.
+    /// entry cut off at the top of the view is first scrolled up into it. An
+    /// entry too tall for the view is entered at its end, to be scrolled up
+    /// through in turn.
     pub fn select_prev_line(&mut self) {
         if let Some(at) = self.selected_branch() {
             self.moved(true);
@@ -1477,6 +1479,7 @@ impl App {
         }
         self.moved(moved);
         if moved {
+            self.timeline.list_anchor = ListAnchor::FromBelow;
             self.branch_cursor = self
                 .marker_branches()
                 .len()

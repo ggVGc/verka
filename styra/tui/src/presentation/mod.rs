@@ -918,6 +918,7 @@ pub(crate) fn apply_feedback(app: &mut App, feedback: &styra_ui::RenderFeedback)
         app.timeline.rendered_selection = Some(app.timeline.selected);
         app.timeline.rendered_selection_row = feedback.list_selection_row;
         app.timeline.selection_overflow = feedback.list_selection_overflow;
+        app.timeline.settle_anchor();
     }
     if let Some(offset) = feedback.navigator_offset {
         app.interactions.scroll_offset = Some(offset);

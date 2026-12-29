@@ -1602,6 +1602,67 @@ fn scrolling_through_an_entry_taller_than_the_pane_reaches_its_end() {
     assert_eq!(overflow.below, 0);
 }
 
+/// Stepping up onto an entry taller than the pane shows its end, the mirror
+/// of stepping down onto one showing its start, and scrolls up from there.
+#[test]
+fn stepping_up_onto_an_entry_taller_than_the_pane_shows_its_end() {
+    let tall = AgentEvent::AgentMessage {
+        text: (0..30)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    let short = AgentEvent::AgentMessage {
+        text: "short".into(),
+    };
+    let screen = |anchor, (offset, row_offset), scroll_delta| {
+        let view = EventListView {
+            anchor,
+            scroll_delta,
+            requested_offset: offset,
+            requested_row_offset: row_offset,
+            moved_backward: anchor == ListAnchor::FromBelow,
+            ..list_view(vec![
+                entry_of(&short, version()),
+                EventEntry {
+                    selected: true,
+                    ..entry_of(&tall, version())
+                },
+                entry_of(&short, version()),
+            ])
+        };
+        let mut terminal = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        let mut feedback = EventListFeedback::default();
+        terminal
+            .draw(|frame| feedback = render(frame, &view, frame.area()))
+            .unwrap();
+        let text = buffer_rows(terminal.backend().buffer()).join("\n");
+        (text, feedback)
+    };
+    let at =
+        |feedback: &EventListFeedback| (feedback.effective_offset, feedback.effective_row_offset);
+
+    let (end, entered) = screen(ListAnchor::FromBelow, (2, 0), 0);
+    assert!(end.contains("line 29"), "{end}");
+    assert!(!end.contains("more rows"), "{end}");
+    let overflow = entered.selection_overflow.unwrap();
+    assert_eq!(overflow.below, 0);
+    assert!(overflow.above > 10, "{overflow:?}");
+
+    // With only its last rows in view, it scrolls up to fill the pane.
+    let (_, partial) = screen(ListAnchor::FromBelow, (1, overflow.above + 3), 0);
+    assert_eq!(at(&partial), at(&entered));
+    // A view already further up within it stays there.
+    let (_, within) = screen(ListAnchor::FromBelow, (1, 5), 0);
+    assert_eq!(at(&within), (1, 5));
+
+    // The frames after it stay put until the next step scrolls.
+    let (_, still) = screen(ListAnchor::Free, at(&entered), 0);
+    assert_eq!(at(&still), at(&entered));
+    let (_, scrolled) = screen(ListAnchor::Free, at(&entered), -10);
+    assert_eq!(at(&scrolled), (1, overflow.above - 10));
+}
+
 #[test]
 fn a_narrower_pane_does_not_reuse_rows_wrapped_for_a_wider_one() {
     let version = version();

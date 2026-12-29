@@ -297,6 +297,18 @@ impl Timeline {
         true
     }
 
+    /// Once a frame has placed an entry stepped up onto, leave the view there:
+    /// partway through the entry, as scrolling would have, or where any other
+    /// move leaves it.
+    pub(crate) fn settle_anchor(&mut self) {
+        if self.list_anchor == ListAnchor::FromBelow {
+            self.list_anchor = match self.selection_overflow {
+                Some(overflow) if overflow.above > 0 => ListAnchor::Free,
+                _ => ListAnchor::Kept,
+            };
+        }
+    }
+
     /// Whether the last frame drew any of the selected entry.
     pub fn selection_in_view(&self) -> bool {
         self.rendered_selection == Some(self.selected) && self.selection_overflow.is_some()

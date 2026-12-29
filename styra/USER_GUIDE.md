@@ -419,7 +419,8 @@ A stopped interaction has no sandbox, and says so.
 
 In the event list: `j`/`k` moves the selection by line — an entry cut off at
 the foot or top of the view is first scrolled through, ten lines at a time,
-until all of it shows — and `J`/`K` (or the arrows, while no preview is open)
+until all of it shows, and moving up onto an entry taller than the view starts
+at its end — and `J`/`K` (or the arrows, while no preview is open)
 scroll the interaction ten text lines without changing the selection.
 At the bottom, at least the final five interaction lines remain visible (or
 all of them when the interaction is shorter).

@@ -263,6 +263,43 @@ fn a_hidden_command_finishing_does_not_scroll_the_conversation() {
     );
 }
 
+/// `k` enters a tall entry at its end and scrolls up through it before
+/// leaving it, as `j` scrolls down through one it enters at its start.
+#[test]
+fn stepping_up_scrolls_through_a_tall_entry_before_leaving_it() {
+    use styra_ui::event_list::{ListAnchor, SelectionOverflow};
+    let drawn = |app: &mut App, above| {
+        apply_feedback(
+            app,
+            &styra_ui::RenderFeedback {
+                list_offset: Some(11),
+                list_row_offset: Some(above),
+                list_selection_overflow: Some(SelectionOverflow { above, below: 0 }),
+                ..Default::default()
+            },
+        );
+    };
+    let mut app = scrolled_conversation();
+    app.select_prev_line();
+    let entered = app.timeline.selected;
+    assert_eq!(view(&app).anchor, ListAnchor::FromBelow);
+
+    drawn(&mut app, 14);
+    assert_eq!(view(&app).anchor, ListAnchor::Free, "the view stays put");
+    app.select_prev_line();
+    assert_eq!(view(&app).scroll_delta, -10);
+    app.select_prev_line();
+    assert_eq!(view(&app).scroll_delta, -14);
+    assert_eq!(app.timeline.selected, entered);
+    app.select_prev_line();
+    assert_eq!(app.timeline.selected, entered - 1);
+    assert_eq!(view(&app).anchor, ListAnchor::FromBelow);
+
+    // One that shows from its first row is placed as by any other move.
+    drawn(&mut app, 0);
+    assert_eq!(view(&app).anchor, ListAnchor::Kept);
+}
+
 #[test]
 fn navigation_passes_the_existing_viewport_anchor() {
     let mut app = scrolled_conversation();
