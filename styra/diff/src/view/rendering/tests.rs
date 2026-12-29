@@ -2540,9 +2540,17 @@ fn the_commit_lists_outline_shows_whether_the_list_has_the_keys() {
     assert_eq!(buffer[(1, 2)].symbol(), "›");
     assert_eq!(buffer[(3, 2)].fg, theme::ACCENT);
     assert_eq!(buffer[(3, 1)].fg, theme::TEXT);
+    let assert_only_selected_is_banded = |buffer: &ratatui::buffer::Buffer| {
+        for x in 1..59 {
+            assert_eq!(buffer[(x, 2)].bg, theme::SELECTED_COMMIT_BACKGROUND);
+            assert_ne!(buffer[(x, 1)].bg, theme::SELECTED_COMMIT_BACKGROUND);
+        }
+    };
+    assert_only_selected_is_banded(&buffer);
 
     commits.focused = false;
     let buffer = draw(&commits);
+    assert_only_selected_is_banded(&buffer);
     assert_eq!(buffer[(0, 0)].symbol(), "┌");
     assert_eq!(buffer[(0, 2)].symbol(), "│");
     assert_eq!(buffer[(0, 2)].fg, theme::INACTIVE);

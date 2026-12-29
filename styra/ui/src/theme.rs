@@ -136,6 +136,9 @@ pub const SELECTED_INTERACTION_TEXT: Color = palette::YELLOW_WHITE;
 /// The name of the file selected in a diff's file tree: white with a slight
 /// pink tint, set apart from the other names without shouting.
 pub const SELECTED_FILE_NAME: Color = palette::PALE_PINK;
+/// Behind the commit selected in a diff's commit list: a soft red, so the
+/// commit whose patch is shown stands out whether or not the list has the keys.
+pub const SELECTED_COMMIT_BACKGROUND: Color = palette::EMPHASIS_RED;
 /// The bar drawn over the navigator's and the event list's left border beside
 /// the cursor's row: the cursor's own text color, so the two read as one mark.
 pub const SELECTED_ROW_EDGE: Color = SELECTED_LIVE_INTERACTION_TEXT;

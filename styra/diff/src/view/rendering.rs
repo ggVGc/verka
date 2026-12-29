@@ -1117,7 +1117,7 @@ fn render_commits(frame: &mut Frame, commits: &crate::state::Commits, area: Rect
     let widget = List::new(items)
         .style(Style::default().fg(text))
         .block(block)
-        .highlight_style(selected)
+        .highlight_style(selected.bg(theme::SELECTED_COMMIT_BACKGROUND))
         .highlight_symbol("› ")
         .highlight_spacing(HighlightSpacing::Always);
     let mut state = ListState::default().with_selected(Some(commits.selected));
