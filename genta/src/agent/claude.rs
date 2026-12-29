@@ -77,7 +77,7 @@ pub(super) static SPEC: ProviderSpec = ProviderSpec {
     protocol: Protocol::ClaudeJsonl,
     models: MODELS,
     efforts: EFFORTS,
-    default_model: "claude-opus-5-5",
+    default_model: "claude-opus-5-6",
     default_effort: Effort::Medium,
     cheapest_model: "claude-sonnet-5-5",
     ops: &OPS,
