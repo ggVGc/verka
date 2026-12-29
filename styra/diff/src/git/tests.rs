@@ -16,10 +16,10 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
     std::fs::write(root.join("first.txt"), "first\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "first commit"]);
-    let first = git(root, &["rev-parse", "HEAD"]);
     std::fs::write(root.join("second.txt"), "second\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "second commit"]);
+    let second = git(root, &["rev-parse", "HEAD"]);
     std::fs::write(root.join("dirty.txt"), "dirty\n").unwrap();
     let index = std::fs::read(root.join(".git/index")).unwrap();
     let mut view = CheckoutDiff::read(DiffTarget {
@@ -37,10 +37,10 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
     view.involved_layers = Some(vec![0]);
     press(&mut view, KeyCode::Char('j'));
     assert!(view.involved_layers.is_none());
-    assert_eq!(view.commits.entries[view.commits.selected - 1].id, first);
+    assert_eq!(view.commits.entries[view.commits.selected - 1].id, second);
     let patch = view.diff.as_deref().unwrap();
-    assert!(patch.contains("first.txt"));
-    assert!(!patch.contains("second.txt"));
+    assert!(patch.contains("second.txt"));
+    assert!(!patch.contains("first.txt"));
     assert!(!patch.contains("dirty.txt"));
     // The arrows scroll the patch, leaving the list its keys and its commit.
     view.scroll.note_limit(100);
@@ -53,8 +53,8 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
     assert_eq!(view.commits.selected, 1);
     assert!(view.commits.focused);
     press(&mut view, KeyCode::Char('j'));
-    assert!(view.diff.as_deref().unwrap().contains("second.txt"));
-    assert!(!view.diff.as_deref().unwrap().contains("first.txt"));
+    assert!(view.diff.as_deref().unwrap().contains("first.txt"));
+    assert!(!view.diff.as_deref().unwrap().contains("second.txt"));
 
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     terminal
@@ -68,9 +68,10 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
         .unwrap();
     let buffer = terminal.backend().buffer();
     let screen: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
-    assert!(screen.contains("first commit"));
-    assert!(screen.contains("second commit"));
-    assert!(screen.contains("All changes"));
+    let all_row = screen.find("All changes").unwrap();
+    let newest_row = screen.find("second commit").unwrap();
+    let oldest_row = screen.find("first commit").unwrap();
+    assert!(all_row < newest_row && newest_row < oldest_row);
 
     press(&mut view, KeyCode::Enter);
     assert!(!view.commits.focused);
@@ -131,9 +132,9 @@ fn commit_browser_includes_side_branch_commits_and_merge_patch() {
             .iter()
             .map(|c| c.summary.as_str())
             .collect::<Vec<_>>(),
-        ["side commit", "merge side"]
+        ["merge side", "side commit"]
     );
-    assert!(commit_diff(root, &commits[1].id).unwrap().contains("+side"));
+    assert!(commit_diff(root, &commits[0].id).unwrap().contains("+side"));
     assert_eq!(commits_since(root, &base).len(), 1);
     let tree = git(root, &["rev-parse", "HEAD^{tree}"]);
     assert!(commits_between(root, &tree).is_empty());

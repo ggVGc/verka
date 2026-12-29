@@ -69,7 +69,8 @@ pub(crate) fn commits_since(worktree: &Path, base: &str) -> Vec<Commit> {
     read_commits(worktree, base, true)
 }
 
-/// Every commit reachable from HEAD but not from the comparison base.
+/// Every commit reachable from HEAD but not from the comparison base, in
+/// Git's default newest-first log order.
 pub fn commits_between(worktree: &Path, base: &str) -> Vec<Commit> {
     read_commits(worktree, base, false)
 }
@@ -79,37 +80,28 @@ fn read_commits(worktree: &Path, base: &str, first_parent: bool) -> Vec<Commit> 
         return Vec::new();
     }
     let range = format!("{base}..HEAD");
-    git(
-        worktree,
-        &[
-            "log",
-            "--reverse",
-            if first_parent {
-                "--first-parent"
-            } else {
-                "--topo-order"
-            },
-            // Unit separators between fields and record separators between
-            // commits, which no message holds, as a body runs over lines.
-            "--format=%H%x1f%an%x1f%ar%x1f%s%x1f%b%x1e",
-            &range,
-        ],
-    )
-    .unwrap_or_default()
-    .split('\x1e')
-    .filter_map(|record| {
-        let mut fields = record.trim_start_matches('\n').splitn(5, '\x1f');
-        let id = fields.next().filter(|id| !id.is_empty())?.to_owned();
-        let mut field = || fields.next().unwrap_or_default().trim_end().to_owned();
-        Some(Commit {
-            id,
-            author: field(),
-            date: field(),
-            summary: field(),
-            body: field(),
+    let mut args = vec!["log"];
+    if first_parent {
+        args.extend(["--reverse", "--first-parent"]);
+    }
+    // Unit separators between fields and record separators between
+    // commits, which no message holds, as a body runs over lines.
+    args.extend(["--format=%H%x1f%an%x1f%ar%x1f%s%x1f%b%x1e", &range]);
+    let log = git(worktree, &args).unwrap_or_default();
+    log.split('\x1e')
+        .filter_map(|record| {
+            let mut fields = record.trim_start_matches('\n').splitn(5, '\x1f');
+            let id = fields.next().filter(|id| !id.is_empty())?.to_owned();
+            let mut field = || fields.next().unwrap_or_default().trim_end().to_owned();
+            Some(Commit {
+                id,
+                author: field(),
+                date: field(),
+                summary: field(),
+                body: field(),
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// What changed from `from` to `to`, commits or trees, with every file's
