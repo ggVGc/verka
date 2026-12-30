@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Visa</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172a38;--muted:#576b78;--line:#dce4e6;--teal:#086c63;--mint:#e1f4ef}
+body{margin:0;color:var(--ink);font:14px/1.5 system-ui,sans-serif;background:#f6f8f9}
+header,section>div,.brand,.stats,.row,button,.path{display:flex;align-items:center;gap:10px}
+header{position:sticky;top:0;z-index:2;height:68px;border-bottom:1px solid var(--line);padding:0 26px;background:white}
+.brand{font-weight:750;font-size:21px;letter-spacing:-.7px}
+.brand svg{background:var(--teal);border-radius:9px;padding:5px}
+#project{border-left:1px solid var(--line);padding-left:20px;margin-left:10px;font-weight:600;overflow-wrap:anywhere}
+.stats{margin-left:auto;color:var(--muted);gap:24px;font-size:13px;white-space:nowrap}
+b{color:var(--ink)}
+.layout{display:grid;grid-template-columns:clamp(265px,23vw,370px) minmax(0,1fr)}
+aside{background:white;border-right:1px solid var(--line);padding:24px 14px;height:calc(100vh - 68px);position:sticky;top:68px;display:flex;flex-direction:column}
+h2{font-size:16px;margin:0;font-weight:650;letter-spacing:-.3px}
+aside h2{margin:0 8px 14px}
+input{font:inherit;border:1px solid #cdd9dc;border-radius:8px;padding:10px 12px;width:100%;margin-bottom:14px}
+:focus-visible{outline:2px solid #158c7b;outline-offset:-2px}
+nav{overflow:auto}
+button{color:inherit;background:transparent;border:0;border-radius:7px;cursor:pointer;font:inherit;text-align:left;padding:10px}
+button:hover{background:#edf3f5}
+nav button{width:100%;font-size:13px;overflow-wrap:anywhere;margin-bottom:3px}
+nav button span{min-width:0}nav svg{flex:none;color:#718793}
+nav small{flex:none;margin-left:auto;color:var(--muted);font-size:12px}
+button[aria-current=true]{background:var(--mint);color:var(--teal);font-weight:650}
+button[aria-current=true] svg{color:inherit}
+main{width:100%;max-width:1260px;margin:0 auto;padding:36px 4%}
+h1{font-size:clamp(24px,2.4vw,36px);line-height:1.2;letter-spacing:-1px;margin:0 0 9px;overflow-wrap:anywhere}
+.path,code,.node{font:13px/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+.path,.empty,small{color:var(--muted)}
+section{border:1px solid var(--line);background:white;border-radius:13px;margin-top:26px;overflow:hidden;box-shadow:0 2px 3px #18394a05}
+section>div{padding:16px 20px}
+.count,.badge{font-size:12px;border-radius:6px;padding:2px 8px;background:#eef2f5;color:var(--muted);font-weight:550}
+#map{display:grid;grid-template-columns:1fr 1.1fr 1fr;gap:9%;position:relative;padding:26px 4% 36px;background:radial-gradient(#dce5e7 .8px,transparent 1px) 0 0/14px 14px,#f9fbfc;border-top:1px solid var(--line);align-items:stretch}
+#links{position:absolute;width:100%;height:100%;pointer-events:none}
+.column{display:flex;flex-direction:column;position:relative;min-width:0}
+.label{text-align:center;text-transform:uppercase;letter-spacing:1.3px;font-size:10px;font-weight:700;color:var(--muted);margin-bottom:18px}
+.stack{display:grid;gap:10px;margin:auto 0}
+.node{background:white;border:1px solid #c8d6db;box-shadow:0 2px 4px #16334309;border-radius:9px;padding:13px 8px;text-align:center;display:block;width:100%;font-weight:600}
+button.node:hover{border-color:var(--teal);color:var(--teal)}
+.focus{background:var(--teal);color:white;border-color:var(--teal)}
+.external{border-style:dashed;color:var(--muted)}
+.external small{display:block;font:11px system-ui}
+.empty{text-align:center;padding:18px;font-size:13px}
+.stack .empty{padding:0}
+#filters{margin-left:auto;display:flex;gap:2px}
+#filters button{font-size:12px;padding:5px 10px}
+.row{border-top:1px solid #e8edef;padding:13px 20px;display:grid;grid-template-columns:1fr 25% 15%}
+.row>:last-child{text-align:right}
+.row.head{color:var(--muted);font-size:12px;font-weight:600;background:#f8fafb;padding-block:9px}
+.public{color:var(--teal);background:var(--mint)}
+.private{color:#68479a;background:#f2ecfc}
+@media(max-width:800px){
+.stats{display:none}.layout{display:block}aside{height:235px;position:static;padding:14px;border-bottom:1px solid var(--line)}
+aside h2{display:none}main{padding-top:22px}section>div{padding:12px;flex-wrap:wrap}
+.node{font-size:11px;padding:9px 4px}.label{letter-spacing:0;font-size:9px}.row{padding:12px}
+}
+</style>
+<header>
+<div class="brand"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round"><path d="M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Visa</div>
+<div id="project"></div><div class="stats"></div>
+</header>
+<div class="layout">
+<aside><h2>Modules</h2><input type="search" aria-label="Find a module" placeholder="Find a module…"><nav></nav></aside>
+<main>
+<h1></h1><div class="path"></div>
+<section><div><h2>Import graph</h2></div>
+<div id="map">
+<svg id="links"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#739698"/></marker></defs><g></g></svg>
+<div class="column"><div class="label">Imported by</div><div class="stack" id="incoming"></div></div>
+<div class="column"><div class="label">Selected</div><div class="stack"><div class="node focus"></div></div></div>
+<div class="column"><div class="label">Imports</div><div class="stack" id="outgoing"></div></div>
+</div></section>
+<section><div><h2>Functions</h2><span class="count"></span><div id="filters"></div></div>
+<div class="row head"><span>Name / arity</span><span>Visibility</span><span>Line</span></div>
+<article></article></section>
+</main></div>
+<template><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M8 1l6 3.5v7L8 15l-6-3.5v-7zM2 4.5L8 8l6-3.5M8 8v7"/></svg></template>
+<script type="application/json" id="index">__INDEX__</script>
+<script>
+const $ = s => document.querySelector(s)
+const {project,modules} = JSON.parse($('#index').textContent)
+const add = (parent,tag,text='',cls='') => {
+  const el=document.createElement(tag)
+  el.textContent=text
+  el.className=cls
+  parent.append(el)
+  return el
+}
+document.title=project+' · Visa'
+$('#project').textContent=project
+modules.sort((a,b)=>a.name.localeCompare(b.name))
+for(const key of ['modules','functions','imports']){
+  const stat=add($('.stats'),'span')
+  add(stat,'b',key==='modules'?modules.length:modules.reduce((n,m)=>n+m[key].length,0))
+  stat.append(' '+key)
+}
+let selected
+function moduleLabel(element,name){
+  element.replaceChildren()
+  name.split('.').forEach((part,i)=>{
+    if(i){
+      element.append('.')
+      add(element,'wbr')
+    }
+    element.append(part)
+  })
+  return element
+}
+function list(){
+  const query=$('input').value.toLowerCase()
+  const nav=$('nav')
+  nav.replaceChildren()
+  for(const m of modules){
+    if(!m.name.toLowerCase().includes(query)) continue
+    const btn=add(nav,'button')
+    btn.title=m.file+':'+m.line
+    btn.append($('template').content.cloneNode(true))
+    moduleLabel(add(btn,'span'),m.name)
+    add(btn,'small',m.functions.length)
+    btn.setAttribute('aria-current',m===selected)
+    btn.onclick=()=>select(m)
+  }
+  if(!nav.children.length) add(nav,'div','No matches','empty')
+}
+$('input').oninput=list
+function neighbors(id,items){
+  const stack=$(id)
+  stack.replaceChildren()
+  if(!items.length) add(stack,'div','None','empty')
+  for(const item of items){
+    if(typeof item==='string'){
+      add(moduleLabel(add(stack,'div','','node external'),item),'small','External')
+    }else{
+      const btn=moduleLabel(add(stack,'button','','node'),item.name)
+      btn.onclick=()=>{ $('input').value=''; select(item) }
+    }
+  }
+}
+function draw(){
+  const bounds=$('#map').getBoundingClientRect()
+  const group=$('#links g')
+  group.replaceChildren()
+  function connect(left,right){
+    const a=left.getBoundingClientRect(), b=right.getBoundingClientRect()
+    const x=a.right-bounds.left,y=a.top+a.height/2-bounds.top
+    const u=b.left-bounds.left-1,v=b.top+b.height/2-bounds.top
+    const mid=(x+u)/2
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+    path.setAttribute('d',`M${x} ${y} C${mid} ${y},${mid} ${v},${u} ${v}`)
+    path.setAttribute('fill','none')
+    path.setAttribute('stroke','#739698')
+    path.setAttribute('stroke-width','1.4')
+    path.setAttribute('marker-end','url(#arrow)')
+    group.append(path)
+  }
+  document.querySelectorAll('#incoming .node').forEach(n=>connect(n,$('.focus')))
+  document.querySelectorAll('#outgoing .node').forEach(n=>connect($('.focus'),n))
+}
+function functions(filter){
+  const table=$('article')
+  table.replaceChildren()
+  $('#filters').replaceChildren()
+  for(const label of ['All','Public','Private']){
+    const btn=add($('#filters'),'button',label)
+    btn.setAttribute('aria-current',label===filter)
+    btn.onclick=()=>functions(label)
+  }
+  for(const f of selected.functions){
+    if(filter!=='All' && f.visibility!==filter.toLowerCase()) continue
+    const row=add(table,'div','','row')
+    add(row,'code',f.name+'/'+f.arity)
+    add(add(row,'span'),'span',f.visibility,'badge '+f.visibility)
+    add(row,'code',f.line)
+  }
+  if(!table.children.length) add(table,'div','No functions in this view','empty')
+}
+function select(m){
+  selected=m
+  list()
+  $('nav [aria-current=true]')?.scrollIntoView({block:'nearest'})
+  $('h1').textContent=m.name
+  moduleLabel($('.focus'),m.name)
+  $('.path').textContent=m.file+':'+m.line
+  $('.count').textContent=m.functions.length
+  neighbors('#incoming',modules.filter(other=>other.imports.includes(m.name)))
+  neighbors('#outgoing',m.imports.map(name=>modules.find(other=>other.name===name)??name))
+  draw()
+  functions('All')
+  window.scrollTo(0,0)
+}
+if(modules.length){
+  select(modules.reduce((a,b)=>a.imports.length>=b.imports.length?a:b))
+  new ResizeObserver(draw).observe($('#map'))
+}else{
+  $('main').textContent='No modules found in this project.'
+}
+</script>
+</html>
