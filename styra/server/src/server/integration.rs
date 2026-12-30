@@ -59,6 +59,7 @@ impl ServerState {
                 {
                     checkout = Some(crate::worktree::Checkout {
                         path: Some(repository.root.clone()),
+                        subdirectory: None,
                         branch: self.inner.git.current_branch(&repository.root)?
                             .context("the interaction worktree has a detached HEAD; cannot verify integration")?,
                         branched_from: None,
@@ -416,7 +417,12 @@ impl ServerState {
                 );
                 for interaction in self.inner.interactions.lock().unwrap().values() {
                     anyhow::ensure!(
-                        interaction.working_tree.checkout.lock().unwrap().as_path() != target
+                        !interaction
+                            .working_tree
+                            .checkout
+                            .lock()
+                            .unwrap()
+                            .starts_with(&target)
                             || !matches!(
                                 interaction.activity.activity(),
                                 InteractionActivity::Running | InteractionActivity::Background
@@ -528,7 +534,9 @@ impl ServerState {
             loop {
                 let rebased = {
                     let _git = self.inner.integration_git.lock().unwrap();
-                    self.inner.git.rebase(path, &source)?
+                    self.inner
+                        .git
+                        .rebase(&checkout.rewrite_directory(path), &source)?
                 };
                 if rebased {
                     break;

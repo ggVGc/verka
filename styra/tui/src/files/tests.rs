@@ -225,3 +225,24 @@ fn the_selection_holds_at_the_last_row_and_resets_when_the_scope_changes() {
     assert!(view.shows_all());
     assert_eq!(view.selected_index(), 0, "a different list, from its start");
 }
+
+/// An interaction in a linked checkout may work in a subdirectory of it, while
+/// the sandbox path it reports is from the root of the checkout on.
+#[test]
+fn sandbox_paths_are_from_the_root_of_the_checkout() {
+    let checkout = project("checkout-subdirectory");
+    std::fs::write(checkout.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let root = checkout.join("sub");
+
+    assert_eq!(sandbox_workspace(Some(&root)), sandbox().join("sub"));
+    assert_eq!(sandbox_workspace(Some(&checkout)), sandbox());
+    assert_eq!(sandbox_workspace(None), sandbox());
+    for (reported, expected) in [
+        (sandbox().join("sub/middle.md"), root.join("middle.md")),
+        (sandbox().join("top.md"), checkout.join("top.md")),
+        (PathBuf::from("middle.md"), root.join("middle.md")),
+    ] {
+        assert_eq!(resolve(&root, reported.to_str().unwrap()), expected);
+    }
+    let _ = std::fs::remove_dir_all(&checkout);
+}

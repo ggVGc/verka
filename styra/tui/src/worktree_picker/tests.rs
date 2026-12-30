@@ -8,6 +8,7 @@ fn session(
     live: bool,
 ) -> WorktreeSession {
     WorktreeSession {
+        project_directory: None,
         id: id.into(),
         name: name.map(str::to_owned),
         completed,

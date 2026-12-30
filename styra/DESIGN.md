@@ -221,7 +221,12 @@ absolute-path tooling and makes provider session state stable for that project.
 An interaction given a linked worktree is the exception, and takes the fixed
 `/tmp/styra/workspace` layout instead: the checkout it works in lives under the
 store at a path that names one Session, which is Styra's business and not
-something an agent should read a project's identity from.
+something an agent should read a project's identity from. The root of the
+checkout is at that path; a Workspace in a subdirectory of its repository is
+mounted writable, and worked in, at the same subdirectory below it, with the
+rest of the checkout read-only. The checkout record keeps the subdirectory for replay. Every launch derives
+its mount and working directory from the current Workspace, including when
+sharing or restoring an older checkout.
 
 Linked worktrees are a separate, durable Workspace capability and are off by
 default. The client exposes an always-visible `worktrees: ON/OFF` state and an

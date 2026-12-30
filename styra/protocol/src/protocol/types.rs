@@ -1196,6 +1196,9 @@ pub struct WorktreeSummary {
 /// One Session working in a [`WorktreeSummary`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeSession {
+    /// Host directory recorded for project commands, absent after checkout cleanup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_directory: Option<PathBuf>,
     pub id: String,
     /// Its operator-facing name, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

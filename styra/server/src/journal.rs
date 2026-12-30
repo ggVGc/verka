@@ -999,6 +999,15 @@ pub fn store_session_checkout(path: &Path, checkout: &Checkout) -> Result<()> {
     let mut stored = read_stored_session_meta(&directory)?;
     match &stored.checkout {
         Some(existing) if existing == checkout => return Ok(()),
+        // A resume can change the Workspace boundary without changing
+        // the checkout, its branch or its integration base.
+        Some(existing)
+            if existing.path == checkout.path
+                && existing.branch == checkout.branch
+                && existing.branched_from == checkout.branched_from =>
+        {
+            stored.checkout = Some(checkout.clone())
+        }
         // A Session whose worktree was cleaned up kept its branch and lost its
         // directory. Checking that same branch out again completes the record
         // rather than replacing one checkout with another, so it is allowed

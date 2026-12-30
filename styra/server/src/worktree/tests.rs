@@ -16,8 +16,13 @@ fn workspace(tag: &str) -> (PathBuf, Arc<FakeGit>, Worktrees) {
     let root = temporary_directory(tag);
     let git = Arc::new(FakeGit::new());
     let repository = git.init(&root.join("checkout"));
-    let worktrees =
-        Worktrees::prepare(git.clone(), repository, root.join("state/worktrees")).unwrap();
+    let worktrees = Worktrees::prepare(
+        git.clone(),
+        repository,
+        root.join("state/worktrees"),
+        &root.join("checkout"),
+    )
+    .unwrap();
     (root, git, worktrees)
 }
 
@@ -328,4 +333,103 @@ fn every_branch_styra_creates_is_under_its_own_prefix() {
     );
 
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A real repository with a Workspace in its `project` subdirectory, which is
+/// not committed, and the worktrees made for it.
+fn project_in_repository(root: &Path) -> (PathBuf, Worktrees) {
+    let host = root.join("checkout");
+    std::fs::create_dir_all(host.join("project")).unwrap();
+    git(&host, &["init", "--quiet", "--initial-branch=main"]);
+    git(&host, &["config", "user.email", "test@example.invalid"]);
+    git(&host, &["config", "user.name", "Test"]);
+    std::fs::write(host.join("README.md"), "repository\n").unwrap();
+    git(&host, &["add", "."]);
+    git(&host, &["commit", "--quiet", "-m", "start"]);
+    let system = crate::git::SystemGit::shared();
+    let repository = system.discover(&host).unwrap().unwrap();
+    let worktrees = Worktrees::prepare(
+        system,
+        repository,
+        root.join("worktrees"),
+        &host.join("project"),
+    )
+    .unwrap();
+    (host, worktrees)
+}
+
+fn git(directory: &Path, arguments: &[&str]) {
+    let output = std::process::Command::new("git")
+        .current_dir(directory)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_checkout_is_worked_in_where_the_workspace_lies_in_its_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, worktrees) = project_in_repository(root.path());
+
+    let checkout = worktrees.checkout("1-0", None).unwrap();
+    assert_eq!(checkout.subdirectory.as_deref(), Some(Path::new("project")));
+    let directory = checkout.directory().unwrap();
+    assert_eq!(directory, checkout.path.as_deref().unwrap().join("project"));
+    // The branch does not have the project, so the launch makes its directory.
+    assert!(!directory.exists());
+    assert_eq!(checkout.prepare_directory().unwrap(), directory);
+    assert!(directory.is_dir());
+
+    let fork = worktrees.fork("1-1", None, &checkout.branch).unwrap();
+    assert_eq!(fork.subdirectory, checkout.subdirectory);
+}
+
+/// The agent writes the branch, so what is at the subdirectory of a later
+/// checkout of it is the agent's to choose, and must not widen its sandbox.
+#[test]
+fn a_symbolic_link_in_place_of_the_subdirectory_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let (_, worktrees) = project_in_repository(root.path());
+    let outside = root.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let checkout = worktrees.checkout("1-0", None).unwrap();
+    let path = checkout.path.clone().unwrap();
+    std::os::unix::fs::symlink(&outside, path.join("project")).unwrap();
+
+    let error = checkout.prepare_directory().unwrap_err();
+    assert!(error.to_string().contains("not a directory of"), "{error}");
+    assert_eq!(checkout.rewrite_directory(&path), path);
+}
+
+/// A running sandbox mounts the subdirectory, so a rebase onto a branch
+/// without it must leave the same directory there, not a new one.
+#[test]
+fn a_rebase_keeps_the_directory_a_sandbox_has_mounted() {
+    use std::os::unix::fs::MetadataExt;
+    let root = tempfile::tempdir().unwrap();
+    let (host, worktrees) = project_in_repository(root.path());
+    let checkout = worktrees.checkout("1-0", None).unwrap();
+    let path = checkout.path.clone().unwrap();
+    let directory = checkout.prepare_directory().unwrap();
+    std::fs::write(directory.join("main.ex"), "work\n").unwrap();
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "--quiet", "-m", "work"]);
+    std::fs::write(host.join("other.md"), "moved on\n").unwrap();
+    git(&host, &["add", "."]);
+    git(&host, &["commit", "--quiet", "-m", "moved on"]);
+    let mounted = directory.metadata().unwrap().ino();
+
+    let system = crate::git::SystemGit::shared();
+    assert!(system
+        .rebase(&checkout.rewrite_directory(&path), "main")
+        .unwrap());
+
+    assert!(path.join("other.md").exists());
+    assert!(directory.join("main.ex").exists());
+    assert_eq!(directory.metadata().unwrap().ino(), mounted);
 }

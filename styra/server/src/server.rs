@@ -1745,8 +1745,27 @@ impl ServerState {
             self.inner.git.clone(),
             repository,
             crate::workspace::worktrees_dir(&self.inner.store_root, &workspace.id),
+            &workspace.host_path,
         )
         .map(Some)
+    }
+
+    /// Reuse a recorded branch and checkout root, never its old access scope.
+    /// Only the current Workspace determines both ends of a live mount.
+    fn launch_worktrees(
+        &self,
+        workspace: &WorkspaceSummary,
+        fresh: bool,
+        recorded: &mut Option<crate::worktree::Checkout>,
+    ) -> Result<Option<crate::worktree::Worktrees>> {
+        let trees = self.workspace_worktrees(workspace, fresh || recorded.is_some())?;
+        if let Some(checkout) = recorded {
+            let current = trees
+                .as_ref()
+                .context("cannot resolve the current Workspace repository for this checkout")?;
+            checkout.subdirectory = current.subdirectory().map(Path::to_path_buf);
+        }
+        Ok(trees)
     }
 
     /// Whether `checkout` — the directory a launch binds as its workspace —
@@ -1914,13 +1933,13 @@ impl ServerState {
         source: &crate::worktree::Checkout,
         worktrees: Option<&crate::worktree::Worktrees>,
     ) -> Result<crate::worktree::Checkout> {
-        let path = match (&source.path, worktrees) {
-            (Some(path), _) => path.clone(),
-            (None, Some(worktrees)) => worktrees.restore(&source.branch)?,
-            (None, None) => anyhow::bail!(
-                "the Session to share a checkout with works on branch {}, whose checkout was removed, and this Workspace is not inside a Git working tree",
-                source.branch
-            ),
+        let worktrees = worktrees.context("cannot share a checkout without its repository")?;
+        let path = match &source.path {
+            Some(path) => {
+                worktrees.restore_at(&source.branch, path)?;
+                path.clone()
+            }
+            None => worktrees.restore(&source.branch)?,
         };
         Ok(source.with_worktree(path))
     }
@@ -2077,6 +2096,7 @@ impl ServerState {
                     continue;
                 };
                 let entry = WorktreeSession {
+                    project_directory: checkout.directory(),
                     live: self.live_in_checkout(&session.id),
                     id: session.id,
                     name: session.name,
@@ -2361,7 +2381,7 @@ impl ServerState {
         );
         // Plain Enter shares the source checkout; Ctrl-Enter makes a fresh
         // checkout from its branch below.
-        let inherited_checkout = if request.create_worktree {
+        let mut inherited_checkout = if request.create_worktree {
             None
         } else {
             self.inherited_checkout(&owning_workspace.id, request.checkout_from.as_deref())?
@@ -2372,11 +2392,11 @@ impl ServerState {
             .map(|root| self.inner.git.mounts(root))
             .transpose()?
             .unwrap_or_default();
-        let worktrees = self.workspace_worktrees(
+        let worktrees = self.launch_worktrees(
             &owning_workspace,
-            request.create_worktree || inherited_checkout.is_some(),
+            request.create_worktree,
+            &mut inherited_checkout,
         )?;
-        let automatic_mounts = worktree_mounts(worktrees.as_ref());
         let workspace = owning_workspace.host_path;
         let layout = launch_layout(worktrees.as_ref(), &workspace);
         let selection = request.selection;
@@ -2430,7 +2450,7 @@ impl ServerState {
                     (Some(inherited), worktrees) => {
                         let checkout = self.shared_checkout(inherited, worktrees.as_ref())?;
                         journal::store_session_checkout(journal.path(), &checkout)?;
-                        checkout.path.expect("a shared checkout has a directory")
+                        checkout.prepare_directory()?
                     }
                     (None, Some(worktrees)) => {
                         let made = self.new_session_worktree(
@@ -2445,13 +2465,14 @@ impl ServerState {
                         // first-hand, rather than left to be recognised later from
                         // the shape of a directory name.
                         journal::store_session_checkout(journal.path(), &made)?;
-                        made.path.expect("a checkout just made has its directory")
+                        made.prepare_directory()?
                     }
                     (None, None) => workspace.clone(),
                 };
                 Ok(checkout)
             },
         )?;
+        let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
         let main_worktree = self.in_main_worktree(&checkout)?;
         let journal_path = journal.path().to_path_buf();
         let diagnostics = journal_path
@@ -2824,7 +2845,7 @@ impl ServerState {
             crate::workspace::get(&self.inner.store_root, &request.workspace_id)?;
         let source_checkout =
             self.inherited_checkout(&owning_workspace.id, request.checkout_from.as_deref())?;
-        let inherited_checkout = if request.create_worktree {
+        let mut inherited_checkout = if request.create_worktree {
             None
         } else {
             source_checkout
@@ -2835,16 +2856,19 @@ impl ServerState {
             .map(|root| self.inner.git.mounts(root))
             .transpose()?
             .unwrap_or_default();
-        let worktrees = self.workspace_worktrees(
+        let worktrees = self.launch_worktrees(
             &owning_workspace,
-            request.create_worktree || inherited_checkout.is_some(),
+            request.create_worktree,
+            &mut inherited_checkout,
         )?;
-        let automatic_mounts = worktree_mounts(worktrees.as_ref());
         let workspace = owning_workspace.host_path;
         let layout = launch_layout(worktrees.as_ref(), &workspace);
         // A source Session whose worktree has been cleaned up has a branch and
         // no directory, and the launch this plan describes would check that
         // branch out where it used to be — which is the path the branch names.
+        let subdirectory = worktrees
+            .as_ref()
+            .and_then(crate::worktree::Worktrees::subdirectory);
         let inherited_path = inherited_checkout.as_ref().and_then(|checkout| {
             checkout.path.clone().or_else(|| {
                 worktrees
@@ -2853,10 +2877,13 @@ impl ServerState {
             })
         });
         let checkout = match (inherited_path, &worktrees) {
-            (Some(path), _) => path,
-            (None, Some(worktrees)) => worktrees.path(PENDING_SESSION_ID),
+            (Some(path), _) => crate::worktree::within(&path, subdirectory),
+            (None, Some(worktrees)) => {
+                crate::worktree::within(&worktrees.path(PENDING_SESSION_ID), subdirectory)
+            }
             (None, None) => workspace.clone(),
         };
+        let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
         let launch = LaunchPolicy::merge(&owning_workspace.launch, &request.launch);
         let mut profile = crate::agent::resolve_profile(&request.selection, &layout)?;
         profile.network = profile.network || launch.grants_network();
@@ -2928,6 +2955,27 @@ impl ServerState {
         provider_switch::resume(self, request)
     }
 
+    /// Reopen the recorded branch under today's Workspace boundary. Only
+    /// update the recorded directory after validating the actual checkout.
+    fn resume_workspace(
+        &self,
+        workspace: &WorkspaceSummary,
+        session: &SessionSummary,
+    ) -> Result<(Option<crate::worktree::Worktrees>, PathBuf)> {
+        let mut recorded = self.session_checkout(&session.path, &workspace.id, &session.id)?;
+        let trees = self.launch_worktrees(workspace, false, &mut recorded)?;
+        let (Some(worktrees), Some(mut checkout)) = (&trees, recorded) else {
+            return Ok((None, workspace.host_path.clone()));
+        };
+        match checkout.path.as_deref() {
+            None => checkout.path = Some(worktrees.restore(&checkout.branch)?),
+            Some(path) => worktrees.restore_at(&checkout.branch, path)?,
+        }
+        let directory = checkout.prepare_directory()?;
+        journal::store_session_checkout(&session.path, &checkout)?;
+        Ok((trees, directory))
+    }
+
     /// Launch an already prepared Session using its existing identity and checkout.
     fn resume_prepared_session(&self, request: ResumeSession) -> Result<SessionInfo> {
         let summary = self.stored_summary(&request.id)?;
@@ -2945,7 +2993,7 @@ impl ServerState {
         }
         // A provider change above converted the native transcript in place.
         // Model-only resumes use the requested selection directly.
-        let stored_selection = summary.selection;
+        let stored_selection = &summary.selection;
         let selection = match request.selection {
             Some(selection) => {
                 crate::agent::validate_selection(&selection)?;
@@ -2969,43 +3017,10 @@ impl ServerState {
             .map(|root| self.inner.git.mounts(root))
             .transpose()?
             .unwrap_or_default();
-        // The checkout this Session says it works in. Never create one merely
-        // because this Workspace once had the old preference: a resume returns
-        // to the checkout the Session has, or to the Workspace directory it
-        // has always worked in.
-        let stored_checkout =
-            self.session_checkout(&summary.path, &owning_workspace.id, &request.id)?;
-        let worktrees = self.workspace_worktrees(&owning_workspace, stored_checkout.is_some())?;
-        let automatic_mounts = worktree_mounts(worktrees.as_ref());
+        let (worktrees, checkout) = self.resume_workspace(&owning_workspace, &summary)?;
         let workspace = owning_workspace.host_path;
         let layout = launch_layout(worktrees.as_ref(), &workspace);
-        // Where the Session says its branch and its uncommitted work are, used
-        // as stated: a checkout that has been renamed is still this Session's,
-        // and nothing here re-derives it from the id its directory ends with.
-        // Only a record pointing at a directory that is no longer there falls
-        // through to making one, which is also the path a Session opted in
-        // after it last ran takes. A Session whose worktree was cleaned up
-        // records the branch and no directory, and is the one case that is
-        // neither: its branch is checked out again rather than another one
-        // created, so the committed work it was finished with is there.
-        let checkout = match (&worktrees, &stored_checkout) {
-            (Some(_), Some(stored)) if stored.path.as_deref().is_some_and(Path::is_dir) => {
-                stored.path.clone().expect("the directory was just read")
-            }
-            (Some(worktrees), Some(stored)) if stored.path.is_none() => {
-                let restored = worktrees.restore(&stored.branch)?;
-                journal::store_session_checkout(
-                    &summary.path,
-                    &stored.with_worktree(restored.clone()),
-                )?;
-                restored
-            }
-            (Some(worktrees), _) => worktrees
-                .checkout(&request.id, None)?
-                .path
-                .expect("a checkout asked for has its directory"),
-            (None, _) => workspace.clone(),
-        };
+        let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
         let launch = LaunchPolicy::merge(&owning_workspace.launch, &request.launch);
         let mut profile = crate::agent::resolve_profile(&selection, &layout)?;
         profile.resume(selection.provider, &provider_session_id)?;
@@ -3041,7 +3056,7 @@ impl ServerState {
         // nothing would still announce a change, once per revival. Written
         // after the stream was seeded, so the initiating client — which asked
         // for this selection and already shows it — is not told again.
-        let previous = replayed_selection(&seeded_updates, &stored_selection);
+        let previous = replayed_selection(&seeded_updates, stored_selection);
         if selection != previous {
             journal.record_model_change(
                 (selection.model != previous.model).then_some(selection.model.as_str()),
@@ -3479,14 +3494,15 @@ impl ServerState {
         // here; the action itself branches to resolve conflicts, but not into
         // a checkout another interaction's action needs.
         self.ensure_no_other_automatic_action_needs_checkout(id)?;
-        let source_checkout = self.session_checkout(&summary.path, &summary.workspace_id, id)?;
+        let mut source_checkout =
+            self.session_checkout(&summary.path, &summary.workspace_id, id)?;
         let new_worktree = match checkout {
             Some(crate::protocol::BranchCheckout::ShareSource) => false,
             Some(crate::protocol::BranchCheckout::NewWorktree) => true,
             None => source_checkout.is_some(),
         };
         let worktrees =
-            self.workspace_worktrees(&owning_workspace, new_worktree || source_checkout.is_some())?;
+            self.launch_worktrees(&owning_workspace, new_worktree, &mut source_checkout)?;
         anyhow::ensure!(
             !new_worktree || worktrees.is_some(),
             "cannot create a new worktree: the Workspace is not inside a Git repository"
@@ -3554,6 +3570,7 @@ impl ServerState {
                 };
                 if let Some(checkout) = checkout {
                     journal::store_session_checkout(&directory, &checkout)?;
+                    checkout.prepare_directory()?;
                 }
                 // The marker goes in twice. Once before the copied history: it is the
                 // branch's first line, so reading the new Session from the top starts
@@ -4238,8 +4255,11 @@ impl ServerState {
         // name, and its journal's paths are the ones inside the checkout it
         // had, so the fixed layout still describes the run that is over.
         if let Some(checkout) = journal::read_session_checkout(&summary.path)? {
-            let layout = SandboxLayout::default().workspace;
-            return Ok((checkout.path.unwrap_or_else(|| layout.clone()), layout));
+            let layout = worktree_layout(checkout.subdirectory.as_deref()).workspace;
+            return Ok((
+                checkout.directory().unwrap_or_else(|| layout.clone()),
+                layout,
+            ));
         }
         let workspace = crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
         Ok((
@@ -5583,6 +5603,15 @@ fn workspace_layout(workspace: &Path) -> SandboxLayout {
     SandboxLayout::same_path(workspace)
 }
 
+/// Where a linked checkout worked in at `subdirectory` lands inside a sandbox.
+/// The root of the checkout is always at the fixed layout, so what the agent
+/// finds above its Workspace is the repository, as it is on the host.
+fn worktree_layout(subdirectory: Option<&Path>) -> SandboxLayout {
+    SandboxLayout {
+        workspace: crate::worktree::within(&SandboxLayout::default().workspace, subdirectory),
+    }
+}
+
 /// Where the directory an interaction works in lands inside its sandbox.
 ///
 /// A Workspace keeps its host path, which is what makes absolute-path tooling
@@ -5594,16 +5623,35 @@ fn launch_layout(
     workspace: &Path,
 ) -> SandboxLayout {
     match worktrees {
-        Some(_) => SandboxLayout::default(),
+        Some(trees) => worktree_layout(trees.subdirectory()),
         None => workspace_layout(workspace),
     }
 }
 
-/// What a checked-out worktree needs beside itself to be a working repository.
-fn worktree_mounts(worktrees: Option<&crate::worktree::Worktrees>) -> Vec<MountSpec> {
-    worktrees
-        .map(|worktrees| vec![worktrees.metadata_mount()])
-        .unwrap_or_default()
+/// What a launch in a checked-out worktree needs beside `directory`, the part
+/// of it mounted as the workspace, to be a working repository: the Git
+/// metadata, and the rest of the checkout when `directory` is only a
+/// `subdirectory` of it. That rest is read-only, as the operator's own checkout
+/// is around a Workspace in one of its subdirectories.
+fn worktree_mounts(
+    worktrees: Option<&crate::worktree::Worktrees>,
+    directory: &Path,
+) -> Vec<MountSpec> {
+    let Some(worktrees) = worktrees else {
+        return Vec::new();
+    };
+    let mut mounts = vec![worktrees.metadata_mount()];
+    let root = worktrees
+        .subdirectory()
+        .and_then(|subdirectory| directory.ancestors().nth(subdirectory.components().count()));
+    if let Some(root) = root {
+        mounts.push(MountSpec {
+            source: root.to_path_buf(),
+            destination: SandboxLayout::default().workspace,
+            writable: false,
+        });
+    }
+    mounts
 }
 
 /// The Driva configuration a launch in this Workspace resolves against: the

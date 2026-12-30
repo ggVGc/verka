@@ -597,7 +597,7 @@ These are related but independent Workspace features:
 | Feature | How it is enabled | What a future interaction receives |
 | --- | --- | --- |
 | **Git checkout association** | When the TUI creates a Workspace, it finds the nearest enclosing checkout and records its canonical root automatically. | The checkout is mounted read-only at its host path; its Git metadata/common directory is writable, so Git can operate on that checkout. |
-| **Linked worktrees** | Send any message with `Ctrl+Enter` (or press `Ctrl+W`). | A branch and linked checkout of its own, mounted writable at `/tmp/styra/workspace`, plus the repository's shared Git metadata. |
+| **Linked worktrees** | Send any message with `Ctrl+Enter` (or press `Ctrl+W`). | A branch and linked checkout of its own, mounted writable at `/tmp/styra/workspace`, plus the repository's shared Git metadata. When the Workspace is a subdirectory of its repository, only that subdirectory is writable; the rest of the checkout is read-only. |
 
 The automatic repository association is visible in Workspace metadata. Press `d`, then
 `G`, to replace it; enter any path inside the checkout and Styra stores its

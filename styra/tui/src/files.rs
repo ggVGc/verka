@@ -86,19 +86,37 @@ pub struct FileItem {
 
 /// Turn a path as the agent reported it into a path on this host.
 ///
-/// An absolute path inside the agent's sandbox names the same file as
-/// `root`-relative on the host, so its sandbox prefix is swapped for `root`.
+/// An absolute path inside the agent's sandbox names the same file as one in
+/// the checkout `root` is in, so its sandbox prefix is swapped for the root of
+/// that checkout, or for `root` itself outside any.
 /// An absolute path outside the sandbox is already a host path and is left
 /// alone. A relative path is relative to the Workspace.
 pub fn resolve(root: &Path, reported: &str) -> PathBuf {
     let path = Path::new(reported);
     if path.is_absolute() {
         match path.strip_prefix(&SandboxLayout::default().workspace) {
-            Ok(relative) => root.join(relative),
+            Ok(relative) => enclosing_checkout(root)
+                .unwrap_or_else(|| root.to_path_buf())
+                .join(relative),
             Err(_) => path.to_path_buf(),
         }
     } else {
         root.join(path)
+    }
+}
+
+/// Where an agent working in a linked checkout sees `root`, the directory it
+/// works in: the sandbox holds the checkout at a fixed path, and `root` may be
+/// a subdirectory of it. The converse of what [`resolve`] does.
+pub fn sandbox_workspace(root: Option<&Path>) -> PathBuf {
+    let workspace = SandboxLayout::default().workspace;
+    let below = root.and_then(|root| {
+        let checkout = enclosing_checkout(root)?;
+        Some(root.strip_prefix(checkout).ok()?.to_path_buf())
+    });
+    match below {
+        Some(below) if !below.as_os_str().is_empty() => workspace.join(below),
+        _ => workspace,
     }
 }
 

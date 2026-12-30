@@ -330,6 +330,7 @@ impl Git for SystemGit {
             "commit the interaction's changes before integrating"
         );
         match Invocation::new(checkout, "rebase onto the source branch")
+            .started_inside()
             .args(["rebase", "--", source])
             .succeed()
         {
@@ -371,6 +372,7 @@ impl Git for SystemGit {
             "commit changes before retargeting"
         );
         match Invocation::new(checkout, "rebase onto the new target")
+            .started_inside()
             .args(["rebase", "--onto", source, upstream])
             .succeed()
         {
@@ -388,6 +390,7 @@ impl Git for SystemGit {
 
     fn reset_hard(&self, checkout: &Path, commit: &str) -> Result<()> {
         Invocation::new(checkout, "move the interaction branch")
+            .started_inside()
             .args(["reset", "--hard", commit])
             .succeed()
     }
@@ -1211,6 +1214,7 @@ struct Invocation<'a> {
     arguments: Vec<OsString>,
     stdin: Option<Vec<u8>>,
     env: Vec<(OsString, OsString)>,
+    started_inside: bool,
 }
 
 impl<'a> Invocation<'a> {
@@ -1221,7 +1225,17 @@ impl<'a> Invocation<'a> {
             arguments: Vec::new(),
             stdin: None,
             env: Vec::new(),
+            started_inside: false,
         }
+    }
+
+    /// Start Git in the directory rather than point it there with `-C`. Git
+    /// keeps the directory it was started in even when it empties it, which
+    /// matters to a command that rewrites the working tree a sandbox has
+    /// mounted (see [`crate::worktree::Checkout::rewrite_directory`]).
+    fn started_inside(mut self) -> Self {
+        self.started_inside = true;
+        self
     }
 
     /// Set an environment variable for the command.
@@ -1294,9 +1308,12 @@ impl<'a> Invocation<'a> {
 
     fn run_raw(self, require_success: bool) -> Result<Option<Vec<u8>>> {
         let mut command = Command::new("git");
+        if self.started_inside {
+            command.current_dir(self.directory);
+        } else {
+            command.arg("-C").arg(self.directory);
+        }
         command
-            .arg("-C")
-            .arg(self.directory)
             .args(&self.arguments)
             .envs(self.env.iter().map(|(key, value)| (key, value)));
         let output = match &self.stdin {

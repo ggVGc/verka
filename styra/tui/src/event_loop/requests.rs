@@ -742,15 +742,11 @@ fn project_action_directory(app: &App, client: &Client) -> Result<PathBuf> {
     // Stored Sessions have no live sandbox root, but can still own a checkout.
     if let Some(workspace_id) = app.workspace.id.as_deref() {
         for worktree in client.list_worktrees(Some(workspace_id))? {
-            if worktree.exists
-                && worktree
-                    .sessions
-                    .iter()
-                    .any(|session| session.id == app.session_id)
-            {
-                if let Some(path) = worktree.worktree {
-                    return Ok(path);
-                }
+            if let Some(session) = worktree.sessions.iter().find(|s| s.id == app.session_id) {
+                return recorded_project_directory(
+                    worktree.worktree.as_deref(),
+                    session.project_directory.as_deref(),
+                );
             }
         }
     }
@@ -759,6 +755,24 @@ fn project_action_directory(app: &App, client: &Client) -> Result<PathBuf> {
         .clone()
         .or_else(|| app.workspace.root_or_current_directory())
         .ok_or_else(|| anyhow::anyhow!("could not determine the Workspace directory"))
+}
+
+/// A stored checkout can have been removed or changed since it was listed.
+fn recorded_project_directory(checkout: Option<&Path>, project: Option<&Path>) -> Result<PathBuf> {
+    let (Some(root), Some(directory)) = (checkout, project) else {
+        anyhow::bail!("the session has no available worktree project directory");
+    };
+    let relative = directory.strip_prefix(root)?;
+    anyhow::ensure!(
+        directory.is_dir()
+            && directory.canonicalize()? == root.canonicalize()?.join(relative)
+            && relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+        "the recorded project directory {} is missing or no longer inside the checkout",
+        directory.display()
+    );
+    Ok(directory.to_path_buf())
 }
 
 fn run_project_action(
@@ -838,4 +852,23 @@ fn open_directory(app: &mut App, config: &dyn Configuration) {
             directory.display()
         )),
     }
+}
+
+#[test]
+fn stored_worktree_commands_require_the_recorded_project_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let project = root.join("apps/visa");
+    std::fs::create_dir_all(&project).unwrap();
+    let resolve = || recorded_project_directory(Some(root), Some(&project));
+    assert_eq!(resolve().unwrap(), project);
+    assert_eq!(
+        recorded_project_directory(Some(root), Some(root)).unwrap(),
+        root
+    );
+    std::fs::remove_dir(&project).unwrap();
+    assert!(resolve().is_err());
+    std::os::unix::fs::symlink(root, &project).unwrap();
+    assert!(resolve().is_err());
+    assert!(recorded_project_directory(None, None).is_err());
 }

@@ -235,7 +235,9 @@ impl ServerState {
                         .context("the saved branch no longer exists")?;
                     next.branched_from = restored.branched_from.clone();
                     self.inner.git.create_branch(&path, &saved.branch, &head)?;
-                    self.inner.git.reset_hard(&path, &commit)?;
+                    self.inner
+                        .git
+                        .reset_hard(&next.rewrite_directory(&path), &commit)?;
                 } else {
                     let upstream = previous
                         .branched_from
@@ -259,7 +261,7 @@ impl ServerState {
                     restored.as_ref().map(|saved| saved.branch.as_str()),
                 ) {
                     if restored.is_some() {
-                        self.inner.git.reset_hard(&path, &head).context(
+                        self.inner.git.reset_hard(&next.rewrite_directory(&path), &head).context(
                             "could not restore the previous commit after a metadata write failed",
                         )?;
                     } else {
@@ -349,6 +351,7 @@ impl ServerState {
             .path
             .as_deref()
             .context("the checkout is missing")?;
+        let directory = checkout.rewrite_directory(path);
         let rebased = {
             let _git = self.inner.integration_git.lock().unwrap();
             let retarget_path = self.stored_summary(id)?.path.join("retarget.json");
@@ -362,9 +365,9 @@ impl ServerState {
             if let Some(retarget) = retarget.filter(|retarget| retarget.branch == checkout.branch) {
                 self.inner
                     .git
-                    .rebase_onto(path, &status.source_commit, &retarget.upstream)?
+                    .rebase_onto(&directory, &status.source_commit, &retarget.upstream)?
             } else {
-                self.inner.git.rebase(path, &status.source_commit)?
+                self.inner.git.rebase(&directory, &status.source_commit)?
             }
         };
         if !rebased {

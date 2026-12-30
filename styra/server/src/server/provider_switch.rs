@@ -146,7 +146,11 @@ impl Environment for ServerState {
     fn native_location(&self, summary: &SessionSummary) -> Result<(String, PathBuf)> {
         let native_id = journal::read_provider_session_id(&summary.path)?
             .context("session has no stored provider session id")?;
-        let (_, cwd) = self.stored_workspace_mount(summary)?;
+        let workspace = crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
+        let mut checkout =
+            self.session_checkout(&summary.path, &summary.workspace_id, &summary.id)?;
+        let trees = self.launch_worktrees(&workspace, false, &mut checkout)?;
+        let cwd = super::launch_layout(trees.as_ref(), &workspace.host_path).workspace;
         Ok((native_id, cwd))
     }
 

@@ -124,16 +124,18 @@ impl ServerState {
             .context("the Session has no conversation to resume")?;
         ensure_native_session_exists(session.selection.provider, &provider_session_id)?;
         let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
-        let stored_checkout = self.session_checkout(&session.path, &workspace.id, id)?;
-        let worktrees = self.workspace_worktrees(&workspace, stored_checkout.is_some())?;
-        let checkout = match (&worktrees, stored_checkout) {
+        let mut stored_checkout = self.session_checkout(&session.path, &workspace.id, id)?;
+        let worktrees = self.launch_worktrees(&workspace, false, &mut stored_checkout)?;
+        let checkout = match (&worktrees, &stored_checkout) {
             (None, _) => workspace.host_path.clone(),
             (Some(_), checkout) => checkout
-                .and_then(|checkout| checkout.path)
-                .filter(|path| path.is_dir())
-                .context("the Session's checkout is not there to look at")?,
+                .as_ref()
+                .filter(|checkout| checkout.path.as_deref().is_some_and(Path::is_dir))
+                .context("the Session's checkout is not there to look at")?
+                .prepare_directory()?,
         };
         let layout = launch_layout(worktrees.as_ref(), &workspace.host_path);
+        let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
         let mut mounts = vec![MountSpec {
             source: checkout,
             destination: layout.workspace.clone(),
@@ -142,7 +144,7 @@ impl ServerState {
         if let Some(root) = workspace.git_repository.as_deref() {
             mounts.extend(self.inner.git.mounts(root)?);
         }
-        mounts.extend(worktree_mounts(worktrees.as_ref()));
+        mounts.extend(automatic_mounts);
         let resume = Resume {
             selection: session.selection.clone(),
             provider_session_id,

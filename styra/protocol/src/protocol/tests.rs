@@ -262,6 +262,7 @@ fn listing_worktrees_names_a_workspace_or_none() {
         branch: Some("styra/tidy-up-s-1".into()),
         exists: true,
         sessions: vec![WorktreeSession {
+            project_directory: None,
             id: "s-1".into(),
             name: None,
             completed: CompletionState::Completed,

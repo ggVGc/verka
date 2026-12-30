@@ -3644,3 +3644,163 @@ fn branches_are_found_through_branches_and_a_cycle_ends() {
     branches.sort();
     assert_eq!(branches, ["child", "grandchild"]);
 }
+
+/// A Workspace in a subdirectory of its repository is confined to it in a
+/// worktree as it is in the operator's checkout: the subdirectory is writable
+/// and worked in, and the rest of the repository is only readable.
+#[test]
+fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = directory.path().join("store");
+    let repository = directory.path().join("repository");
+    let host = repository.join("apps/visa");
+    std::fs::create_dir_all(&host).unwrap();
+    let git = Arc::new(crate::git::FakeGit::new());
+    git.init(&repository);
+    let state = ServerState::with_git(git, store.clone());
+    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let plan = |create_worktree, checkout_from| {
+        state
+            .plan_session(crate::protocol::PlanSession {
+                workspace_id: workspace.id.clone(),
+                selection: Selection::new(crate::agent::Provider::Codex),
+                launch: LaunchPolicy::default(),
+                create_worktree,
+                checkout_from,
+            })
+            .unwrap()
+    };
+    let sandbox = SandboxLayout::default().workspace;
+    let assert_confined = |plan: &DrivaOptions, checkout: &Path| {
+        assert_eq!(plan.working_directory, sandbox.join("apps/visa"));
+        let mounted: Vec<_> = plan
+            .mounts
+            .iter()
+            .filter(|attributed| attributed.mount.destination().starts_with(&sandbox))
+            .map(|attributed| attributed.mount.clone())
+            .collect();
+        assert_eq!(
+            mounted,
+            [
+                Mount::Bind {
+                    source: checkout.join("apps/visa"),
+                    destination: sandbox.join("apps/visa"),
+                    access: MountAccess::ReadWrite,
+                },
+                Mount::Bind {
+                    source: checkout.to_path_buf(),
+                    destination: sandbox.clone(),
+                    access: MountAccess::ReadOnly,
+                },
+            ]
+        );
+    };
+    let worktrees = state
+        .workspace_worktrees(&workspace, true)
+        .unwrap()
+        .unwrap();
+    assert_confined(&plan(true, None), &worktrees.path(PENDING_SESSION_ID));
+
+    // A Session sharing that checkout is confined the same way, and a stored
+    // one is read back through the same mount.
+    let selection = Selection::new(crate::agent::Provider::Codex);
+    let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
+    let (journal, id) =
+        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
+    let session_path = journal.path().parent().unwrap().to_path_buf();
+    drop(journal);
+    let checkout = worktrees.checkout(&id, None).unwrap();
+    journal::store_session_checkout(&session_path, &checkout).unwrap();
+    let path = checkout.path.clone().unwrap();
+    assert_confined(&plan(false, Some(id.clone())), &path);
+    let listed = state.list_worktrees(Some(&workspace.id)).unwrap();
+    assert_eq!(
+        listed[0].sessions[0].project_directory,
+        Some(path.join("apps/visa"))
+    );
+    let summary = state.stored_summary(&id).unwrap();
+    assert_eq!(
+        state.stored_workspace_mount(&summary).unwrap(),
+        (path.join("apps/visa"), sandbox.join("apps/visa"))
+    );
+
+    // Neither a legacy record nor a previous Workspace location may decide
+    // the host bind source or the sandbox destination. Planning is read-only.
+    for old in [None, Some(PathBuf::from("other"))] {
+        let (journal, id) =
+            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
+                .unwrap();
+        let session = journal.path().parent().unwrap().to_path_buf();
+        drop(journal);
+        let mut recorded = worktrees.checkout(&id, None).unwrap();
+        recorded.subdirectory = old;
+        let root = recorded.path.clone().unwrap();
+        journal::store_session_checkout(&session, &recorded).unwrap();
+        assert_confined(&plan(false, Some(id.clone())), &root);
+        assert_eq!(
+            journal::read_session_checkout(&session).unwrap(),
+            Some(recorded.clone())
+        );
+
+        let summary = state.stored_summary(&id).unwrap();
+        for restore in [false, true] {
+            if restore {
+                worktrees.remove(&root).unwrap();
+                journal::clear_session_worktree(&session).unwrap();
+                journal::store_session_checkout(&session, &recorded.without_worktree()).unwrap();
+                assert_confined(&plan(false, Some(id.clone())), &root);
+            }
+            let (_, directory) = state.resume_workspace(&workspace, &summary).unwrap();
+            assert_eq!(directory, root.join("apps/visa"));
+            assert!(directory.is_dir());
+            let scoped = journal::read_session_checkout(&session).unwrap().unwrap();
+            assert_eq!(scoped.directory(), Some(directory));
+            assert_eq!(scoped.branch, recorded.branch);
+        }
+    }
+}
+
+#[test]
+fn an_existing_checkout_requires_a_resolvable_workspace_repository() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = temp.path().join("plain");
+    std::fs::create_dir(&host).unwrap();
+    let store = temp.path().join("store");
+    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let state = ServerState::with_git(crate::git::FakeGit::shared(), store);
+    let mut recorded = Some(crate::worktree::Checkout::at(temp.path().join("old")));
+    assert!(state
+        .launch_worktrees(&workspace, false, &mut recorded)
+        .is_err());
+}
+
+#[test]
+fn resume_recovers_the_recorded_branch_and_refuses_a_reused_path() {
+    let fixture = stored_session("resume-missing-worktree");
+    let state = &fixture.state;
+    let workspace = &fixture.workspace;
+    let trees = state.workspace_worktrees(workspace, true).unwrap().unwrap();
+    let checkout = trees.checkout(&fixture.id, Some("original")).unwrap();
+    let path = checkout.path.as_deref().unwrap();
+    journal::store_session_checkout(&fixture.session_path, &checkout).unwrap();
+    let summary = state.stored_summary(&fixture.id).unwrap();
+    trees.remove(path).unwrap();
+
+    let (_, directory) = state.resume_workspace(workspace, &summary).unwrap();
+    assert_eq!(directory, path);
+    assert_eq!(
+        fixture.git.current_branch(path).unwrap(),
+        Some(checkout.branch.clone())
+    );
+
+    trees.remove(path).unwrap();
+    fixture
+        .git
+        .create_worktree(&fixture.host, "unrelated", path)
+        .unwrap();
+    assert!(state.resume_workspace(workspace, &summary).is_err());
+    assert_eq!(
+        journal::read_session_checkout(&fixture.session_path).unwrap(),
+        Some(checkout)
+    );
+}

@@ -13,7 +13,6 @@
 use std::path::{Path, PathBuf};
 
 use styra_diff::{CheckoutDiff, Source, Supplied};
-use styra_protocol::agent::SandboxLayout;
 use styra_protocol::event::AgentEvent;
 
 use crate::app::App;
@@ -219,7 +218,7 @@ fn push(text: &mut String, diff: &str) {
 /// Where the agent's reported paths can place the Workspace: inside its
 /// sandbox, or, for a path it gave on this host, the directory backing it.
 fn workspace_roots(app: &App) -> Vec<PathBuf> {
-    let mut roots = vec![SandboxLayout::default().workspace];
+    let mut roots = vec![crate::files::sandbox_workspace(app.workspace.root())];
     if let Some(root) = app.workspace.root() {
         if !roots.iter().any(|known| known == root) {
             roots.push(root.to_path_buf());

@@ -119,7 +119,11 @@ creates a branch `styra/<SESSION-ID>` checked out at
 `worktrees/<SESSION-ID>`. That checkout is the interaction's workspace: Driva
 mounts it read-write at `/tmp/styra/workspace` and mounts the repository's
 shared Git metadata at its host path, which is what makes the checkout a
-working repository. Nothing else is writable — the directory the operator works
+working repository. For a Workspace in a subdirectory of its repository, only
+that subdirectory of the checkout is writable and the agent starts in it, at
+`/tmp/styra/workspace/<SUBDIRECTORY>`; the rest of the checkout is read-only, as
+it is when the Session works in the operator's own. This applies to resumed and shared
+checkouts too, including older Sessions. The directory the operator works
 in is not mounted, so two interactions never share a branch, an index, or an
 uncommitted file, and neither shares one with the operator. Resuming an
 interaction returns to its own checkout, uncommitted work included. Branching

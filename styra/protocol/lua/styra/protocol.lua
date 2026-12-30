@@ -1448,6 +1448,7 @@ M.types.WorktreeCleanup = {
 M.types.WorktreeSession = {
   kind = "struct",
   fields = {
+    { name = "project_directory", required = false, type = { kind = "optional", inner = { kind = "string", path = true } } },
     { name = "id", required = true, type = { kind = "string" } },
     { name = "name", required = false, type = { kind = "optional", inner = { kind = "string" } } },
     { name = "completed", required = true, type = { kind = "ref", name = "CompletionState" } },

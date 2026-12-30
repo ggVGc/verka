@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 
-use styra_protocol::agent::SandboxLayout;
 use styra_protocol::event::AgentEvent;
 use styra_ui::event_list::{EntryVersion, EventEntry};
 
@@ -109,7 +108,9 @@ fn branch_log(app: &App) -> Option<styra_ui::preview::BranchLog<'_>> {
 /// Where the agent's reported paths can place the Workspace: inside its
 /// sandbox, or, for a path it gave on this host, the directory backing it.
 fn workspace_roots(app: &App) -> Vec<String> {
-    let mut roots = vec![SandboxLayout::default().workspace.display().to_string()];
+    let mut roots = vec![crate::files::sandbox_workspace(app.workspace.root())
+        .display()
+        .to_string()];
     if let Some(root) = app.workspace.root() {
         let root = root.display().to_string();
         if !roots.contains(&root) {

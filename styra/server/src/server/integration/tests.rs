@@ -373,6 +373,7 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
             &unrelated_session,
             &crate::worktree::Checkout {
                 path: Some(unrelated_path),
+                subdirectory: None,
                 branch: "unrelated".into(),
                 branched_from: None,
             },

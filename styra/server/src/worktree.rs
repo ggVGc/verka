@@ -3,6 +3,9 @@
 //! A Workspace with worktrees enabled does not hand an agent the operator's
 //! checkout. Styra creates one branch and one linked checkout per interaction,
 //! before the agent starts, and mounts that checkout as the sandbox workspace.
+//! A Workspace in a subdirectory of its repository keeps that place: the agent
+//! works in the same subdirectory of the checkout, with the rest of it
+//! read-only, as it would in the operator's own.
 //! Nothing else about the launch changes: the agent is given a directory and
 //! works in it, unaware that it is a worktree, and the operator's own checkout
 //! — its index, its branch, its uncommitted files — is never mounted writable.
@@ -36,12 +39,18 @@ const BRANCH_PREFIX: &str = "styra";
 /// happens to still imply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkout {
-    /// Where the Session works, on the host. `None` once the checkout has been
-    /// cleaned up — see [`Worktrees::remove`] — which leaves the Session with
+    /// The root of the checkout, on the host; the Session works in
+    /// [`Self::directory`]. `None` once the checkout has been cleaned up — see [`Worktrees::remove`] — which leaves the Session with
     /// its branch and no directory: the work is committed on the branch, and
     /// the next launch checks it out again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    /// The part of the checkout the Session works in: where its Workspace lies
+    /// below the root of the repository. `None` for a Workspace at that root.
+    ///
+    /// Used for replay. Launches resolve this again from the current Workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdirectory: Option<PathBuf>,
     /// The branch checked out there, as `git branch` shows it.
     pub branch: String,
     /// Where the branch was made from, read when Styra made it. `None` for a
@@ -67,7 +76,70 @@ impl Checkout {
         Self {
             branch: format!("{BRANCH_PREFIX}/{name}"),
             path: Some(path),
+            subdirectory: None,
             branched_from: None,
+        }
+    }
+
+    /// The directory the Session works in, on the host: the Workspace's place
+    /// in the checkout. `None` once the checkout has been cleaned up.
+    pub fn directory(&self) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .map(|path| within(path, self.subdirectory.as_deref()))
+    }
+
+    /// [`Self::directory`], made ready to be mounted writable.
+    ///
+    /// The branch may not have the subdirectory: it can start before the
+    /// project was added, or the project may not be committed yet. It is then
+    /// created empty, which Git does not see. A branch may also have a symbolic
+    /// link there, and following one out of the checkout would grant the agent
+    /// a directory nobody chose, so that is refused.
+    pub fn prepare_directory(&self) -> Result<PathBuf> {
+        let root = self
+            .path
+            .as_deref()
+            .context("the checkout has been removed")?;
+        let Some(subdirectory) = self.subdirectory.as_deref() else {
+            return Ok(root.to_path_buf());
+        };
+        let canonical = root
+            .canonicalize()
+            .with_context(|| format!("checkout {} must exist", root.display()))?;
+        let mut directory = root.to_path_buf();
+        let mut expected = canonical;
+        for component in subdirectory.components() {
+            directory.push(component);
+            expected.push(component);
+            if directory.symlink_metadata().is_err() {
+                std::fs::create_dir(&directory)
+                    .with_context(|| format!("creating {}", directory.display()))?;
+            }
+            anyhow::ensure!(
+                directory.is_dir() && directory.canonicalize()? == expected,
+                "{} is not a directory of the checkout itself",
+                directory.display()
+            );
+        }
+        Ok(directory)
+    }
+
+    /// Where to run a Git command that rewrites the working tree at `root`.
+    ///
+    /// Git removes a directory it has emptied, and a rebase onto a branch
+    /// without the subdirectory empties it before filling it again. A running
+    /// sandbox would be left mounting the removed one. Git never removes the
+    /// directory it was started in, so it is started there.
+    pub fn rewrite_directory(&self, root: &Path) -> PathBuf {
+        let directory = within(root, self.subdirectory.as_deref());
+        match (directory.canonicalize(), root.canonicalize()) {
+            (Ok(real), Ok(real_root))
+                if real.is_dir() && real == within(&real_root, self.subdirectory.as_deref()) =>
+            {
+                directory
+            }
+            _ => root.to_path_buf(),
         }
     }
 
@@ -99,17 +171,46 @@ impl Checkout {
     }
 }
 
+/// `subdirectory` of `root`, or `root` itself without one.
+pub fn within(root: &Path, subdirectory: Option<&Path>) -> PathBuf {
+    match subdirectory {
+        Some(subdirectory) => root.join(subdirectory),
+        None => root.to_path_buf(),
+    }
+}
+
 /// One Workspace's durable worktree parent, and the repository its checkouts
 /// are made from.
 pub struct Worktrees {
     git: Arc<dyn Git>,
     repository: Repository,
     host_root: PathBuf,
+    subdirectory: Option<PathBuf>,
 }
 
 impl Worktrees {
-    /// Prepare one Workspace's durable worktree parent.
-    pub fn prepare(git: Arc<dyn Git>, repository: Repository, host_root: PathBuf) -> Result<Self> {
+    /// Prepare one Workspace's durable worktree parent. `workspace` is the
+    /// Workspace's own directory, in `repository`, whose place there the
+    /// checkouts made here record.
+    pub fn prepare(
+        git: Arc<dyn Git>,
+        repository: Repository,
+        host_root: PathBuf,
+        workspace: &Path,
+    ) -> Result<Self> {
+        let workspace = workspace
+            .canonicalize()
+            .with_context(|| format!("Workspace {} must exist", workspace.display()))?;
+        let subdirectory = workspace
+            .strip_prefix(&repository.root)
+            .with_context(|| {
+                format!(
+                    "Workspace {} is not in the checkout {}",
+                    workspace.display(),
+                    repository.root.display()
+                )
+            })?
+            .to_path_buf();
         std::fs::create_dir_all(&host_root).with_context(|| {
             format!(
                 "creating Workspace worktree directory {}",
@@ -120,7 +221,14 @@ impl Worktrees {
             git,
             repository,
             host_root,
+            subdirectory: Some(subdirectory).filter(|path| !path.as_os_str().is_empty()),
         })
+    }
+
+    /// Where the Workspace lies in its repository, and so where a new checkout
+    /// is worked in. `None` for a Workspace at the root.
+    pub fn subdirectory(&self) -> Option<&Path> {
+        self.subdirectory.as_deref()
     }
 
     /// The checkout interaction `id` works in, created with its branch the
@@ -140,7 +248,10 @@ impl Worktrees {
     /// nothing about where it came from: that was for its creation to record.
     pub fn checkout(&self, id: &str, topic: Option<&str>) -> Result<Checkout> {
         if let Some(existing) = self.existing(id) {
-            return Ok(Checkout::at(existing));
+            return Ok(Checkout {
+                subdirectory: self.subdirectory.clone(),
+                ..Checkout::at(existing)
+            });
         }
         let root = &self.repository.root;
         let path = self.host_root.join(named(id, topic));
@@ -163,6 +274,7 @@ impl Worktrees {
         };
         Ok(Checkout {
             path: Some(path),
+            subdirectory: self.subdirectory.clone(),
             branch,
             branched_from,
         })
@@ -180,7 +292,10 @@ impl Worktrees {
     /// source Session's, still working in it.
     pub fn fork(&self, id: &str, topic: Option<&str>, start_point: &str) -> Result<Checkout> {
         if let Some(existing) = self.existing(id) {
-            return Ok(Checkout::at(existing));
+            return Ok(Checkout {
+                subdirectory: self.subdirectory.clone(),
+                ..Checkout::at(existing)
+            });
         }
         let root = &self.repository.root;
         let commit = self.git.commit(root, start_point)?.with_context(|| {
@@ -191,6 +306,7 @@ impl Worktrees {
         self.git.fork_worktree(root, &branch, &path, &commit)?;
         Ok(Checkout {
             path: Some(path),
+            subdirectory: self.subdirectory.clone(),
             branch,
             branched_from: Some(BranchPoint {
                 branch: Some(start_point.to_owned()),
@@ -205,7 +321,10 @@ impl Worktrees {
     /// integrates into is a branch.
     pub fn fork_branch(&self, id: &str, topic: Option<&str>, branch: &str) -> Result<Checkout> {
         if let Some(existing) = self.existing(id) {
-            return Ok(Checkout::at(existing));
+            return Ok(Checkout {
+                subdirectory: self.subdirectory.clone(),
+                ..Checkout::at(existing)
+            });
         }
         self.git
             .local_branch_commit(&self.repository.root, branch)?
@@ -224,12 +343,35 @@ impl Worktrees {
     /// there is to give it.
     pub fn restore(&self, branch: &str) -> Result<PathBuf> {
         let path = self.path_for_branch(branch);
-        if path.is_dir() {
-            return Ok(path);
-        }
-        self.git
-            .add_worktree(&self.repository.root, branch, &path)?;
+        self.restore_at(branch, &path)?;
         Ok(path)
+    }
+
+    /// Reopen the recorded branch even when its directory disappeared.
+    /// A reused path alone does not establish checkout identity.
+    pub(crate) fn restore_at(&self, branch: &str, path: &Path) -> Result<()> {
+        if !path.try_exists()? {
+            self.git.add_worktree(&self.repository.root, branch, path)?;
+        }
+        let found = self.git.discover(path)?.context("missing Git worktree")?;
+        anyhow::ensure!(
+            !path.symlink_metadata()?.file_type().is_symlink()
+                && found.root == path.canonicalize()?
+                && found.common_dir == self.repository.common_dir
+                && found.root != self.repository.root
+                && self.git.directories(path)?.git_dir != found.common_dir,
+            "{} is not a linked checkout of the Workspace repository",
+            path.display()
+        );
+        let current = self.git.current_branch(path)?;
+        // A conflict-resolution session resumes while Git has detached HEAD.
+        anyhow::ensure!(
+            current.as_deref() == Some(branch)
+                || (current.is_none() && self.git.rebase_in_progress(path)?),
+            "expected branch {branch} in {}",
+            path.display()
+        );
+        Ok(())
     }
 
     /// Where [`Self::restore`] would check `branch` out, without creating

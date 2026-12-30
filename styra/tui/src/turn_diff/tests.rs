@@ -1,5 +1,6 @@
 use super::*;
 use crate::presentation::test_support;
+use styra_protocol::agent::SandboxLayout;
 
 fn changed(path: &str, old: &str, new: &str) -> AgentEvent {
     AgentEvent::FileChanged {
