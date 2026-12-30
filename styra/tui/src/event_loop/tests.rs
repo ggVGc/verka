@@ -43,20 +43,34 @@ impl styra_server::InProcessServer for Unreachable {
 }
 
 #[test]
-fn finishing_a_branch_returns_to_its_parent_from_events_and_navigator() {
+fn finishing_a_branch_after_stopping_returns_to_its_parent_from_events_and_navigator() {
+    use crate::activity::Status;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use styra_protocol::{CompletionState, InteractionActivity, Request, Response};
 
     struct FinishServer {
         completed: CompletionState,
-        succeeds: bool,
+        stopped: AtomicBool,
     }
     impl styra_server::InProcessServer for FinishServer {
         fn handle(&self, request: Request) -> anyhow::Result<Response> {
             match request {
+                Request::StopInteraction { id } => {
+                    assert_eq!(id, "child");
+                    self.stopped.store(true, Ordering::Relaxed);
+                    Ok(Response::Accepted)
+                }
+                Request::ClearQueuedMessages { id } => {
+                    assert_eq!(id, "child");
+                    Ok(Response::Queued(0))
+                }
                 Request::SetSessionCompleted { id, completed } => {
                     assert_eq!(id, "child");
                     assert_eq!(completed, self.completed);
-                    anyhow::ensure!(self.succeeds, "could not finish");
+                    anyhow::ensure!(
+                        self.stopped.load(Ordering::Relaxed),
+                        "stop the interaction before marking it finished"
+                    );
                     Ok(Response::Accepted)
                 }
                 _ => panic!("unexpected request: {request:?}"),
@@ -73,68 +87,73 @@ fn finishing_a_branch_returns_to_its_parent_from_events_and_navigator() {
         ('Z', CompletionState::Abandoned),
     ] {
         for navigator in [false, true] {
-            for succeeds in [false, true] {
-                // The parent is stopped and hidden by filters. Its own parent
-                // must not be the destination, even when it is still live.
-                let mut parent = crate::interactions::tests::branched(
-                    "parent",
-                    InteractionActivity::Stopped,
-                    "grandparent",
-                );
-                parent.completed = CompletionState::Completed;
-                let child = crate::interactions::tests::branched(
-                    "child",
-                    InteractionActivity::Running,
-                    "parent",
-                );
-                let grandparent = crate::interactions::tests::interaction(
-                    "grandparent",
-                    InteractionActivity::Running,
-                );
-                let mut app = App::new(child.selection.clone(), "child");
-                app.enter_list();
-                app.interactions.refresh(vec![grandparent, parent, child]);
-                app.interactions.hide_stopped = true;
-                if navigator {
-                    app.interactions.show(Vec::new());
-                }
-                let client = Client::in_process(std::sync::Arc::new(FinishServer {
-                    completed,
-                    succeeds,
-                }));
-                let mut terminal = crate::test_ui::TestUi::default();
-                let mut live = Attachment::Attached { cursor: 0 };
-                let mut history = InteractionHistory::default();
-                let launch = LaunchPolicy::default();
-                let preferences = std::env::temp_dir().join("styra-finish-preferences.toml");
-                let mut event_loop = Loop::new(
-                    &mut terminal,
-                    &mut app,
-                    &client,
-                    &mut live,
-                    RunContext {
-                        standing_launch: &launch,
-                        preferences_path: &preferences,
-                        config: &crate::config::Defaults,
-                        history: &mut history,
-                    },
-                )
-                .unwrap();
-
-                assert!(event_loop
-                    .handle_key(KeyCode::Char(key).into(), "")
-                    .unwrap()
-                    .is_none());
-                let outcome = event_loop.carry_out_requests("").unwrap();
-                if succeeds {
-                    assert!(matches!(outcome, Some(RunOutcome::OpenSession(id)) if id == "parent"));
-                    assert!(matches!(event_loop.live, Attachment::Detached));
-                } else {
-                    assert!(outcome.is_none());
-                    assert!(matches!(event_loop.live, Attachment::Attached { .. }));
-                }
-                assert_eq!(event_loop.app.session_id, "child");
+            // The parent is stopped and hidden by filters. Its own parent
+            // must not be the destination, even when it is still live.
+            let mut parent = crate::interactions::tests::branched(
+                "parent",
+                InteractionActivity::Stopped,
+                "grandparent",
+            );
+            parent.completed = CompletionState::Completed;
+            let child = crate::interactions::tests::branched(
+                "child",
+                InteractionActivity::Running,
+                "parent",
+            );
+            let grandparent = crate::interactions::tests::interaction(
+                "grandparent",
+                InteractionActivity::Running,
+            );
+            let mut app = App::new(child.selection.clone(), "child");
+            app.activity.status = Status::Running;
+            app.enter_list();
+            app.interactions.refresh(vec![grandparent, parent, child]);
+            app.interactions.hide_stopped = true;
+            if navigator {
+                app.interactions.show(Vec::new());
             }
+            let client = Client::in_process(std::sync::Arc::new(FinishServer {
+                completed,
+                stopped: AtomicBool::new(false),
+            }));
+            let mut terminal = crate::test_ui::TestUi::default();
+            let mut live = Attachment::Attached { cursor: 0 };
+            let mut history = InteractionHistory::default();
+            let launch = LaunchPolicy::default();
+            let preferences = std::env::temp_dir().join("styra-finish-preferences.toml");
+            let mut event_loop = Loop::new(
+                &mut terminal,
+                &mut app,
+                &client,
+                &mut live,
+                RunContext {
+                    standing_launch: &launch,
+                    preferences_path: &preferences,
+                    config: &crate::config::Defaults,
+                    history: &mut history,
+                },
+            )
+            .unwrap();
+
+            assert!(event_loop
+                .handle_key(KeyCode::Char(key).into(), "")
+                .unwrap()
+                .is_none());
+            assert!(event_loop.carry_out_requests("").unwrap().is_none());
+            assert!(matches!(event_loop.live, Attachment::Attached { .. }));
+            assert_eq!(event_loop.app.activity.status, Status::Running);
+            assert!(event_loop
+                .handle_key(KeyCode::Char('S').into(), "")
+                .unwrap()
+                .is_none());
+            assert!(matches!(event_loop.live, Attachment::Detached));
+            assert!(event_loop
+                .handle_key(KeyCode::Char(key).into(), "")
+                .unwrap()
+                .is_none());
+            let outcome = event_loop.carry_out_requests("").unwrap();
+            assert!(matches!(outcome, Some(RunOutcome::OpenSession(id)) if id == "parent"));
+            assert_eq!(event_loop.app.session_id, "child");
         }
     }
 }

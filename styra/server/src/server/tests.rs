@@ -1475,6 +1475,98 @@ fn a_sealed_session_cannot_be_resumed() {
     );
 }
 
+#[test]
+fn finishing_an_interaction_requires_stopping_it_first() {
+    let fixture = stored_session("finish-live");
+    let state = &fixture.state;
+    let id = &fixture.id;
+    let activity = Arc::new(CurrentActivity::new());
+    let managed = Arc::new(ManagedInteraction {
+        interaction: crate::interaction::spawn_echo(
+            &fixture.host,
+            Journal::open(&fixture.session_path).unwrap(),
+            id.clone(),
+        ),
+        activity: Arc::clone(&activity),
+        updates: Arc::default(),
+        idle: Arc::new(IdleNotice::new(true)),
+        working_tree: Arc::new(WorkingTree::new(
+            Arc::clone(&state.inner.git),
+            fixture.host.clone(),
+        )),
+        events: Arc::default(),
+        workspace_id: fixture.workspace.id.clone(),
+        selection: Mutex::new(state.stored_summary(id).unwrap().selection),
+        workspace: fixture.host.clone(),
+        driva: DrivaOptions::default(),
+        shell: ShellInfo {
+            tmux: "tmux".into(),
+            socket: fixture.host.join("tmux.sock"),
+        },
+        queue: Mutex::default(),
+        auto_retry: Arc::default(),
+        auto_commit: Arc::default(),
+        actions: Arc::clone(&state.inner.actions),
+        completed: Arc::default(),
+        refused_by: Arc::default(),
+        interrupt_requested: Arc::default(),
+        launch: LaunchPolicy::default(),
+        session_path: fixture.session_path.clone(),
+        focus_requested: false,
+        interacted_at_ms: AtomicU64::default(),
+        last_user_message_at_ms: AtomicU64::default(),
+    });
+    state
+        .inner
+        .interactions
+        .lock()
+        .unwrap()
+        .insert(id.clone(), managed.clone());
+
+    let finish = |completed| {
+        state.handle(Request::SetSessionCompleted {
+            id: id.clone(),
+            completed,
+        })
+    };
+    let stored_completion = || journal::read_session_completed(&fixture.session_path).unwrap();
+    let finished_states = [
+        CompletionState::Completed,
+        CompletionState::Abandoned,
+        CompletionState::Sealed,
+    ];
+    for live in [
+        InteractionActivity::Pending,
+        InteractionActivity::Running,
+        InteractionActivity::Background,
+    ] {
+        activity.set(live, None);
+        for completed in finished_states {
+            let error = finish(completed).unwrap_err();
+            assert!(
+                error.to_string().contains("stop the interaction"),
+                "{error:#}"
+            );
+            assert_eq!(activity.activity(), live);
+            assert_eq!(stored_completion(), CompletionState::Active);
+        }
+    }
+
+    state
+        .handle(Request::StopInteraction { id: id.clone() })
+        .unwrap();
+    activity.set(
+        InteractionActivity::Pending,
+        Some(InteractionActivityReason::TurnCompleted),
+    );
+    assert_eq!(activity.activity(), InteractionActivity::Stopped);
+    for completed in finished_states {
+        assert!(matches!(finish(completed).unwrap(), Response::Accepted));
+        assert_eq!(stored_completion(), completed);
+        assert_eq!(*managed.completed.lock().unwrap(), completed);
+    }
+}
+
 /// Completion belongs to the stored Session, so the stored-sessions
 /// picker can mark one this server never ran — there is no live
 /// interaction behind such a row, and demanding one made the whole view's

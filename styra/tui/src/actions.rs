@@ -417,8 +417,8 @@ impl Action {
             Self::EventsPreviewPanel => "toggle preview panel",
             Self::EventsAllEvents => "toggle all events (conversation only by default)",
             Self::EventsPreviewTarget => "preview the newest command",
-            Self::EventsComplete => "mark this interaction completed and stop it",
-            Self::EventsAbandon => "mark this interaction abandoned and stop it",
+            Self::EventsComplete => "mark this stopped interaction completed",
+            Self::EventsAbandon => "mark this stopped interaction abandoned",
             Self::EventsLinkDestinations => "toggle link destinations",
             Self::EventsSearch => {
                 "search: mark words matching a term of 3+ characters (Esc clears)"
@@ -556,8 +556,8 @@ impl Action {
             Self::InteractionsExpand => {
                 "expand the selected row, wherever it moves: its full name and first message"
             }
-            Self::InteractionsComplete => "mark selected completed and stop it",
-            Self::InteractionsAbandon => "mark selected abandoned and stop it",
+            Self::InteractionsComplete => "mark the selected stopped interaction completed",
+            Self::InteractionsAbandon => "mark the selected stopped interaction abandoned",
             Self::InteractionsTags => "edit the selected interaction's tags",
             Self::InteractionsStop => "stop the selected interaction",
             Self::InteractionsFilter => {

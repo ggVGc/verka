@@ -1006,9 +1006,7 @@ pub fn pause_interaction(app: &mut App, client: &Client, live: &mut Attachment) 
 /// completed (`C`) or abandoned (`Z`) — the same action the live-interactions
 /// navigator performs on the row under its cursor, offered here too so
 /// finishing the interaction already in view does not require opening the
-/// navigator first. Works whether or not it is still live: completion is a
-/// property of the Session, not of an agent process, and a Session that has
-/// already stopped can still be marked done with.
+/// navigator first. The server requires the interaction to be stopped.
 /// On success, a branched interaction returns to its parent Session.
 ///
 /// Returns whether it succeeded, so a caller that does more with the result —

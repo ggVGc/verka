@@ -169,11 +169,12 @@ interaction's tags. `a` opens the live-interaction list; there, `w` switches
 current/all-Workspace scope, `j`/`k` selects, `↑`/`↓` scroll the list ten
 lines without moving the selection (the next `j`/`k` brings it back into view),
 `PgUp`/`PgDn` moves ten interactions at a time, `g`/`G` jumps to the first/last
-visible interaction, `T` edits the selected
-interaction's tags, `C` / `Z` marks it completed / abandoned and stops it (also
-available directly in the event view), and `c` shows or hides those rows
-again. `s` hides or shows every stopped interaction, completed ones included,
-leaving only those still taking messages; the list's title says
+visible interaction, and `T` edits the selected interaction's tags. Press `S`
+to stop a live interaction before using `C` / `Z` to mark it completed /
+abandoned. These shortcuts also work directly in the event view. `c` shows
+or hides completed and abandoned rows. `s` hides or shows every stopped
+interaction, completed ones included, leaving only those still taking messages.
+The list's title says
 `stopped hidden` while it is on. `u` shows or hides the line under each row
 quoting its last response; these lines are hidden by default. `m` turns on
 expansion of the selected row, which then follows the cursor as it moves: the
@@ -337,8 +338,8 @@ is sent anyway.
 filter over the Session name and first prompt; `Esc` abandons the filter. `c`
 shows or hides the Sessions marked completed, abandoned, or sealed, which are
 visible by default. `C` marks the selected Session completed and `Z` marks it
-abandoned — given up on rather than
-finished; each key, pressed on a Session already marked that way, unmarks it.
+abandoned — given up on rather than finished. A live interaction must be
+stopped first. Each key, pressed on a Session already marked that way, unmarks it.
 Neither touches a sealed Session. `n` leaves the list
 without resuming anything and starts a new Session in the Workspace whose list
 you were reading. `Ctrl+V` opens the Workspace list, which is typed at: every

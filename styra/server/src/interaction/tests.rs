@@ -181,6 +181,18 @@ fn workspace_spec(dir: &std::path::Path) -> InteractionSpec {
     }
 }
 
+pub(crate) fn spawn_echo(workspace: &Path, journal: Journal, id: String) -> Interaction {
+    let (interaction, _) = Interaction::spawn(
+        workspace_spec(workspace),
+        Box::new(EchoBackend),
+        journal,
+        id,
+        workspace.join("diagnostics.log"),
+    )
+    .unwrap();
+    interaction
+}
+
 struct InteractionFixture(tempfile::TempDir);
 
 impl InteractionFixture {

@@ -680,11 +680,10 @@ impl Client {
         }
     }
 
-    /// Set whether the operator is finished with a Session. Anything but
-    /// `Active` stops its live interaction, if any, and normally hides its
-    /// row from the interactions navigator; resuming the Session clears it
-    /// again. `Sealed` is final: it cannot be set back, and a sealed Session
-    /// can no longer be resumed.
+    /// Set whether the operator is finished with a Session. Stop any live
+    /// interaction with [`Self::stop_interaction`] before marking it finished.
+    /// Resuming clears completion. Sealing permanently closes the Session to
+    /// future resumes and completion changes.
     pub fn set_session_completed(&self, id: &str, completed: CompletionState) -> Result<()> {
         match self.request(Request::SetSessionCompleted {
             id: id.to_owned(),

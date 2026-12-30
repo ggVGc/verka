@@ -3401,14 +3401,11 @@ defmodule Styra.Protocol do
     def stop_interaction!(data), do: Styra.Protocol.build!("stop_interaction", data)
 
     @doc ~S"""
-    Set whether the operator is finished with a Session. Anything but
-    `CompletionState::Active` stops any live interaction serving it (the
-    row stays listed, but clients normally hide completed rows). The state
-    lives with the Session, not the interaction, so it survives the
-    interaction stopping and is what the stored-sessions picker filters
-    on; resuming the Session clears it back to `Active`. Sealing is the
-    exception in both directions: nothing sets a sealed Session back to
-    `Active`, and a sealed Session cannot be resumed.
+    Set whether the operator is finished with a Session. Marking it finished
+    requires stopping any live interaction with `Self::StopInteraction`.
+    The stored-sessions picker filters on the Session's completion state.
+    Resuming the Session clears it back to `CompletionState::Active`.
+    A sealed Session cannot be unsealed or resumed.
 
     Fields of `data`:
 

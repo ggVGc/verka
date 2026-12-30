@@ -694,6 +694,11 @@ impl CurrentActivity {
             .state
             .lock()
             .expect("interaction activity lock poisoned");
+        // Agent events buffered before a stop can still arrive afterward.
+        // Resuming creates a new interaction with its own activity state.
+        if state.activity == InteractionActivity::Stopped {
+            return;
+        }
         if state.activity != next {
             state.since_ms = journal::now_ms();
             state.activity = next;
@@ -1631,12 +1636,9 @@ impl ManagedInteraction {
     /// never leaves the live summary claiming a state the store disagrees
     /// with.
     ///
-    /// Marking it complete (or sealed) first kills the agent and everything
-    /// running in its sandbox — background tasks and subagents included — and
-    /// refuses the state if the sandbox will not go: a finished Session must
-    /// never have work still running in it. The stop reason is the ordinary
-    /// [`Self::stop`] one: completion is a fact about the Session, not a new
-    /// way for an interaction to be stopped.
+    /// Before persisting a finished state, terminate any remaining sandbox
+    /// processes and verify they have exited. This also covers a stop that
+    /// is still winding down.
     fn set_completed(&self, completed: CompletionState) -> Result<()> {
         if completed.is_done() {
             self.kill()
@@ -4346,6 +4348,8 @@ impl ServerState {
     fn dispatch(&self, request: Request) -> Result<Response> {
         // A launch or integration cannot slip past deletion's active check
         // and create new work after the Workspace has been hidden.
+        // Completion also takes this lock so a resume cannot launch between
+        // the stopped check and the write to the Session.
         let _launch = if matches!(
             &request,
             Request::CreateSession(_)
@@ -4357,6 +4361,7 @@ impl ServerState {
                 | Request::RestoreSessionBranch { .. }
                 | Request::RebaseSession { .. }
                 | Request::IntegrateSession { .. }
+                | Request::SetSessionCompleted { .. }
         ) {
             Some(
                 self.inner
@@ -4835,6 +4840,13 @@ impl ServerState {
             }
             Request::SetSessionCompleted { id, completed } => {
                 self.ensure_no_automatic_action(&id)?;
+                if completed.is_done()
+                    && self
+                        .interaction(&id)
+                        .is_ok_and(|interaction| interaction.activity.activity().accepting())
+                {
+                    anyhow::bail!("stop the interaction before marking it finished");
+                }
                 if completed == CompletionState::Completed {
                     self.ensure_checkout_integrated(&id)?;
                 }

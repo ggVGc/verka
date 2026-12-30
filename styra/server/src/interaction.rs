@@ -1123,3 +1123,6 @@ fn build_request(spec: &InteractionSpec) -> ExecutionRequest {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::spawn_echo;
