@@ -1,7 +1,7 @@
 defmodule VisaTest do
   use ExUnit.Case, async: true
 
-  defp parse(source), do: Visa.ElixirParser.parse(source, "sample.ex")
+  defp parse(source), do: Visa.Parser.Elixir.parse(source, "sample.ex")
 
   test "indexes callable signatures without executing project code" do
     assert [mod] =
@@ -98,7 +98,7 @@ defmodule VisaTest do
     File.write!(Path.join(dir, "b.exs"), "defmodule B do import A end")
     File.write!(Path.join(dir, "c.extra"), "C")
     File.write!(Path.join(dir, "ignore.txt"), "invalid")
-    index = Visa.scan(dir, [Visa.ElixirParser, ExtraParser])
+    index = Visa.scan(dir, [Visa.Parser.Elixir, ExtraParser])
 
     assert Enum.map(index.modules, &{&1.name, &1.file}) == [
              {"B", "b.exs"},

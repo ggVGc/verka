@@ -1,7 +1,7 @@
 defmodule Visa do
   @moduledoc "Builds a versioned project index using the supplied language adapters."
 
-  def scan(directory, parsers \\ [Visa.ElixirParser]) do
+  def scan(directory, parsers \\ [Visa.Parser.Elixir]) do
     root = Path.expand(directory)
     adapters = for p <- parsers, ext <- p.extensions(), into: %{}, do: {ext, p}
 

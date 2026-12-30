@@ -1,4 +1,4 @@
-defmodule Visa.ElixirParser do
+defmodule Visa.Parser.Elixir do
   @moduledoc "Static Elixir declarations. No evaluation or macro expansion."
   @behaviour Visa.Parser
 

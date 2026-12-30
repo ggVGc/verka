@@ -63,7 +63,7 @@ evaluate dynamic module names or infer imports introduced by `use`. Aliases,
 Implement the `Visa.Parser` behaviour with `extensions/0` and
 `parse(source, relative_path)`. Return module records with atom keys as defined
 in the behaviour. The scanner adds the file path. Pass adapters to
-`Visa.scan("path/to/project", [Visa.ElixirParser, MyParser])`. The last
+`Visa.scan("path/to/project", [Visa.Parser.Elixir, MyParser])`. The last
 adapter registered for an extension wins. Update the default adapter list in
 `lib/visa.ex` to enable it in the CLI.
 
