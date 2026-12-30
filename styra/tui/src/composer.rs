@@ -167,9 +167,17 @@ impl Composer {
 
     /// Open a new, empty box straight after the current one and type into it.
     pub fn add_part(&mut self) {
+        self.insert_part(self.focused + 1);
+    }
+
+    pub fn add_part_above(&mut self) {
+        self.insert_part(self.focused);
+    }
+
+    fn insert_part(&mut self, index: usize) {
         self.reset_history();
-        self.focused += 1;
-        self.parts.insert(self.focused, String::new());
+        self.parts.insert(index, String::new());
+        self.focused = index;
         self.choosing = false;
     }
 
@@ -180,7 +188,9 @@ impl Composer {
         if text.is_empty() {
             return;
         }
-        self.add_part();
+        if self.parts.len() > 1 || !self.parts[0].is_empty() {
+            self.add_part();
+        }
         self.text_mut().push_str(text);
         self.add_part();
     }

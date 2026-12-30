@@ -194,9 +194,11 @@ fn pasting_into_an_empty_editor_creates_a_box_and_empty_paste_is_ignored() {
     assert_eq!(composer.parts(), [""]);
     assert_eq!(composer.unsaved(), None);
     composer.paste("text");
-    assert_eq!(composer.parts(), ["", "text", ""]);
-    assert_eq!(composer.focused(), 2);
-    assert_eq!(composer.unsaved().unwrap().parts, ["", "text", ""]);
+    assert_eq!(composer.parts(), ["text", ""]);
+    assert_eq!(composer.focused(), 1);
+    assert_eq!(composer.unsaved().unwrap().parts, ["text", ""]);
+    composer.char('!');
+    assert_eq!(composer.parts(), ["text", "!"]);
 }
 
 /// Choosing needs something to choose between, and stays within the boxes.

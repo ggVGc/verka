@@ -219,6 +219,7 @@ bindings! { MESSAGE_EDITOR = "Message editor";
     EDITOR_HISTORY_NEWER: [Key::code(KeyCode::Down)] => Action::EditorHistoryNewer;
     EDITOR_DELETE_WORD: [Key::ctrl('w')] => Action::EditorDeleteWord;
     EDITOR_ADD_BOX: [Key::ctrl('n')] => Action::EditorAddBox;
+    EDITOR_ADD_BOX_ABOVE: [Key::ctrl('k')] => Action::EditorAddBoxAbove;
     EDITOR_CHOOSE_BOX: [Key::code(KeyCode::Esc)] ("several boxes") => Action::EditorChooseBox;
     EDITOR_BOX_NEXT: [Key::ch('j'), Key::code(KeyCode::Down)] ("choosing a box")
         => Action::EditorBoxNext;

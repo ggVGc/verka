@@ -563,6 +563,22 @@ fn cancelling_closes_filtered_selection_pickers_and_empty_results_do_not_apply()
     }
 }
 
+#[test]
+fn adding_above_starts_typing_before_the_current_or_chosen_box() {
+    let mut composer = crate::composer::Composer::default();
+    composer.set("last".into());
+    handle_composer_key(&mut composer, press(&EDITOR_ADD_BOX_ABOVE));
+    handle_composer_key(&mut composer, KeyEvent::from(KeyCode::Char('a')));
+    assert_eq!(composer.parts(), ["a", "last"]);
+
+    handle_composer_key(&mut composer, press(&EDITOR_CHOOSE_BOX));
+    handle_composer_key(&mut composer, press(&EDITOR_BOX_NEXT));
+    handle_composer_key(&mut composer, press(&EDITOR_ADD_BOX_ABOVE));
+    handle_composer_key(&mut composer, KeyEvent::from(KeyCode::Char('b')));
+    assert_eq!(composer.parts(), ["a", "b", "last"]);
+    assert_eq!(composer.focused(), 1);
+}
+
 /// Adding a box opens another; with two, choosing between them comes
 /// before leaving, and only leaving from there leaves — with both boxes
 /// kept.

@@ -133,8 +133,8 @@ where `Space` keeps its own link menu.
 | `Ctrl+W` (existing session) | create and associate a linked workspace and branch, then restart the interaction in it; reports when one already exists |
 | `Alt+B` (new interaction) | choose the local branch the new interaction's worktree starts from, newest commits first and typed at; sending then makes a fresh worktree of that branch with `Enter` or `Ctrl+Enter`. The header names it as `<branch> (base)`; the first row, `Default`, goes back to the usual starting point |
 | `Up`/`Down`, `Ctrl+W` | message history; delete previous word |
-| `Ctrl+N` (message editor) | add another box to the message after the current one and type in it; the boxes are sent together, each as its own paragraph |
-| `Esc` (several boxes) | choose between the boxes: `j`/`k` move, `Enter`/`i` type in the chosen box, `d` deletes it, `Ctrl+N` adds one after it, `Esc` again leaves the editor with the boxes kept |
+| `Ctrl+N` / `Ctrl+K` (message editor) | add a box below / above the current one and type in it. The boxes are sent together, each as its own paragraph |
+| `Esc` (several boxes) | choose between the boxes: `j`/`k` move, `Enter`/`i` type in the chosen box, `d` deletes it, `Ctrl+N` / `Ctrl+K` add one below / above it, `Esc` again leaves the editor with the boxes kept |
 | `s` / `S` | interrupt the active turn / stop its interaction |
 | `n` / `N` / `Ctrl+N` | go to a newly idle interaction, or the next running one / cycle actively running interactions / start a new session in the current Session's checkout when it has one; pressed again on that still-blank screen, it starts at the Workspace root instead |
 | `B` | branch from history through, or only, the selected entry; choose a new worktree or share the current one; starts the branch in the background and stays on the source |
@@ -150,9 +150,9 @@ where `Space` keeps its own link menu.
 | `Ctrl+L` | choose provider, model, and effort (one list, typed at) |
 | `Ctrl+G` | turn auto-commit on/off for this interaction (also in the message editor) |
 
-Pasting into the message editor puts the pasted text in a new box after the
-current one, preserving its line breaks, and opens another empty box below it
-to carry on typing in.
+Pasting into an empty message editor fills the first box. Otherwise, the paste
+goes into a new box below the current one. In both cases, the editor preserves
+line breaks and moves focus to a fresh empty box below the pasted text.
 Inactive boxes show at most three lines, with an ellipsis for hidden text;
 entering a box to edit it expands its contents.
 

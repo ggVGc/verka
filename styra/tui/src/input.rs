@@ -1383,6 +1383,14 @@ pub fn handle_input_key(
 
 /// Editing is identical in the normal and branch message boxes.
 fn handle_composer_key(composer: &mut crate::composer::Composer, key: KeyEvent) -> bool {
+    if EDITOR_ADD_BOX.matches(key) {
+        composer.add_part();
+        return true;
+    }
+    if EDITOR_ADD_BOX_ABOVE.matches(key) {
+        composer.add_part_above();
+        return true;
+    }
     if composer.choosing() {
         match key {
             k if EDITOR_BOX_LEAVE.matches(k) => return false,
@@ -1390,14 +1398,12 @@ fn handle_composer_key(composer: &mut crate::composer::Composer, key: KeyEvent) 
             k if EDITOR_BOX_PREV.matches(k) => composer.choose_previous(),
             k if EDITOR_BOX_EDIT.matches(k) => composer.stop_choosing(),
             k if EDITOR_BOX_DELETE.matches(k) => composer.remove_chosen(),
-            k if EDITOR_ADD_BOX.matches(k) => composer.add_part(),
             _ => {}
         }
         return true;
     }
     match key {
         k if EDITOR_CHOOSE_BOX.matches(k) && composer.start_choosing() => {}
-        k if EDITOR_ADD_BOX.matches(k) => composer.add_part(),
         k if EDITOR_NEWLINE.matches(k) => composer.newline(),
         k if EDITOR_DELETE_WORD.matches(k) => composer.delete_word(),
         k if EDITOR_HISTORY_OLDER.matches(k) => composer.history_previous(),
