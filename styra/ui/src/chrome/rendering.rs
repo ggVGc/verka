@@ -60,10 +60,7 @@ pub fn uncommitted_title(block: Block<'static>) -> Block<'static> {
 }
 
 /// Mark a panel as showing an interaction whose workspace is mounted
-/// read-only — as a launch in its repository's main worktree is unless a
-/// policy layer grants it. The agent can read the project but every edit it
-/// tries fails, which reads as the agent misbehaving unless the pane it is
-/// watched in says why.
+/// read-only.
 pub fn read_only_title(block: Block<'static>) -> Block<'static> {
     block.title_bottom(Line::from(Span::styled(
         " read-only workspace ",

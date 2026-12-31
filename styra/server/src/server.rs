@@ -1768,27 +1768,6 @@ impl ServerState {
         Ok(trees)
     }
 
-    /// Whether `checkout` — the directory a launch binds as its workspace —
-    /// lies in its repository's main worktree, where the workspace mount is
-    /// read-only unless a policy layer says otherwise (see
-    /// [`LaunchPolicy::grants_writable_workspace`]).
-    ///
-    /// A directory that does not exist yet is a worktree a plan names before
-    /// the launch makes it, and so never the main one. Outside a repository
-    /// there is no main worktree to protect.
-    fn in_main_worktree(&self, checkout: &Path) -> Result<bool> {
-        if !checkout.exists() {
-            return Ok(false);
-        }
-        let Some(repository) = self.inner.git.discover(checkout)? else {
-            return Ok(false);
-        };
-        // Only a linked worktree has a metadata directory of its own apart from
-        // the one every checkout of the repository shares.
-        let directories = self.inner.git.directories(&repository.root)?;
-        Ok(directories.git_dir == directories.common_dir)
-    }
-
     /// The checkout Session `id` works in, or `None` when it works in its
     /// Workspace directory.
     ///
@@ -2473,7 +2452,6 @@ impl ServerState {
             },
         )?;
         let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
-        let main_worktree = self.in_main_worktree(&checkout)?;
         let journal_path = journal.path().to_path_buf();
         let diagnostics = journal_path
             .parent()
@@ -2486,7 +2464,7 @@ impl ServerState {
             workspace: MountSpec {
                 source: checkout.clone(),
                 destination: layout.workspace.clone(),
-                writable: launch.grants_writable_workspace(!main_worktree),
+                writable: launch.grants_writable_workspace(),
             },
             repository_mounts,
             automatic_mounts,
@@ -2503,10 +2481,7 @@ impl ServerState {
             rootfs: None,
             base,
         };
-        let driva = DrivaOptions {
-            workspace_read_only_by_default: main_worktree,
-            ..capture_driva_options(&spec, &backend)?
-        };
+        let driva = capture_driva_options(&spec, &backend)?;
         let prepared_broker = spec.broker.as_ref().expect("broker was prepared");
         let shell = ShellInfo {
             tmux: prepared_broker.tmux.clone(),
@@ -2521,6 +2496,8 @@ impl ServerState {
             }
             return Err(error);
         }
+        // Before the spawn, whose reader thread writes the same metadata.
+        journal::store_session_launch(&journal_path, &request.launch)?;
         let backend = Box::new(backend);
         let (interaction, receiver) =
             match Interaction::spawn(spec, backend, journal, id.clone(), diagnostics) {
@@ -2893,7 +2870,6 @@ impl ServerState {
             .context("tmux is required for Styra session shells")?;
         let base = launch_base(&workspace, template.as_ref())?;
         let tooling_mounts = tooling_mounts(&profile, &tmux, &base)?;
-        let main_worktree = self.in_main_worktree(&checkout)?;
         let spec = InteractionSpec {
             profile,
             resume_provider_session_id: None,
@@ -2901,7 +2877,7 @@ impl ServerState {
             workspace: MountSpec {
                 source: checkout,
                 destination: layout.workspace.clone(),
-                writable: launch.grants_writable_workspace(!main_worktree),
+                writable: launch.grants_writable_workspace(),
             },
             repository_mounts,
             automatic_mounts,
@@ -2913,17 +2889,14 @@ impl ServerState {
             template,
             broker: Some(self.describe_broker(PENDING_SESSION_ID, tmux)),
         };
-        let options = DrivaOptions {
-            workspace_read_only_by_default: main_worktree,
-            ..capture_driva_options(
-                &spec,
-                &driva::BwrapIsolation {
-                    executable: "bwrap".into(),
-                    rootfs: None,
-                    base,
-                },
-            )?
-        };
+        let options = capture_driva_options(
+            &spec,
+            &driva::BwrapIsolation {
+                executable: "bwrap".into(),
+                rootfs: None,
+                base,
+            },
+        )?;
         // Planning is also where a policy gets checked: an operator editing
         // mounts before launch learns that two of them collide now, from the
         // view they are editing, rather than from a failed launch later.
@@ -3021,7 +2994,12 @@ impl ServerState {
         let workspace = owning_workspace.host_path;
         let layout = launch_layout(worktrees.as_ref(), &workspace);
         let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
-        let launch = LaunchPolicy::merge(&owning_workspace.launch, &request.launch);
+        // A request that names no policy keeps the Session's own.
+        let own_launch = match request.launch {
+            Some(launch) => launch,
+            None => journal::read_session_launch(&summary.path)?.unwrap_or_default(),
+        };
+        let launch = LaunchPolicy::merge(&owning_workspace.launch, &own_launch);
         let mut profile = crate::agent::resolve_profile(&selection, &layout)?;
         profile.resume(selection.provider, &provider_session_id)?;
         profile.network = profile.network || launch.grants_network();
@@ -3063,7 +3041,6 @@ impl ServerState {
                 (selection.effort != previous.effort).then_some(selection.effort.as_str()),
             )?;
         }
-        let main_worktree = self.in_main_worktree(&checkout)?;
         let journal_path = journal.path().to_path_buf();
         let diagnostics = summary.path.join("diagnostics.log");
         let spec = InteractionSpec {
@@ -3073,7 +3050,7 @@ impl ServerState {
             workspace: MountSpec {
                 source: checkout.clone(),
                 destination: layout.workspace.clone(),
-                writable: launch.grants_writable_workspace(!main_worktree),
+                writable: launch.grants_writable_workspace(),
             },
             repository_mounts,
             automatic_mounts,
@@ -3090,10 +3067,7 @@ impl ServerState {
             rootfs: None,
             base,
         };
-        let driva = DrivaOptions {
-            workspace_read_only_by_default: main_worktree,
-            ..capture_driva_options(&spec, &backend)?
-        };
+        let driva = capture_driva_options(&spec, &backend)?;
         let prepared_broker = spec.broker.as_ref().expect("broker was prepared");
         let shell = ShellInfo {
             tmux: prepared_broker.tmux.clone(),
@@ -3118,6 +3092,8 @@ impl ServerState {
             &resumed_in,
             spec.profile.protocol,
         )?;
+        // Before the spawn, whose reader thread writes the same metadata.
+        journal::store_session_launch(&summary.path, &own_launch)?;
         let backend = Box::new(backend);
         let (interaction, receiver) =
             Interaction::spawn(spec, backend, journal, request.id.clone(), diagnostics)?;
@@ -3175,7 +3151,7 @@ impl ServerState {
             completed: Arc::new(Mutex::new(CompletionState::Active)),
             refused_by: Arc::new(Mutex::new(None)),
             interrupt_requested: Arc::clone(&interrupt_requested),
-            launch: request.launch.clone(),
+            launch: own_launch,
             session_path: summary.path.clone(),
             focus_requested: false,
             // A resume may be the server waiting out a plan window rather than
@@ -3572,6 +3548,10 @@ impl ServerState {
                     journal::store_session_checkout(&directory, &checkout)?;
                     checkout.prepare_directory()?;
                 }
+                // A branch works under its source's policy until told otherwise.
+                if let Some(launch) = journal::read_session_launch(&summary.path)? {
+                    journal::store_session_launch(&directory, &launch)?;
+                }
                 // The marker goes in twice. Once before the copied history: it is the
                 // branch's first line, so reading the new Session from the top starts
                 // with where its conversation came from. And once after it, at the
@@ -3806,6 +3786,7 @@ impl ServerState {
             // reloads them itself, so nothing is lost by not showing them on
             // an Interaction that cannot send anything.
             queued: Vec::new(),
+            launch: journal::read_session_launch(&session_path)?,
         }))
     }
 
@@ -3872,7 +3853,7 @@ impl ServerState {
                 if let Err(error) = self.handle_action(
                     Request::ResumeSession(ResumeSession {
                         id: id.clone(),
-                        launch,
+                        launch: Some(launch),
                         // An unattended retry revives the Session exactly as it
                         // was held back: there is no operator here to have chosen
                         // otherwise.
@@ -4928,6 +4909,7 @@ impl ServerState {
                     summary,
                     updates,
                     queued,
+                    launch: Some(interaction.launch.clone()),
                 }))
             }
             Request::Updates { id, after, raw } => {
@@ -5063,11 +5045,13 @@ impl ServerState {
                         sandbox: &sandbox,
                     },
                 );
+                let launch = journal::read_session_launch(&summary.path)?;
                 Ok(Response::StoredSession(StoredSession {
                     summary,
                     events,
                     raw,
                     working_directory,
+                    launch,
                 }))
             }
             Request::ProviderRaw { id } => {

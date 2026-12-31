@@ -132,15 +132,6 @@ impl Launch {
         LaunchPolicy::merge(&self.workspace, &self.interaction)
     }
 
-    /// What the workspace mount is when no layer says: writable, except where
-    /// the server has planned a launch in its repository's main worktree.
-    pub fn writable_workspace_by_default(&self) -> bool {
-        !self
-            .driva
-            .as_ref()
-            .is_some_and(|options| options.workspace_read_only_by_default)
-    }
-
     /// Whether the sandbox `driva` describes binds the workspace read-only.
     /// Read from the resolved mount list rather than from the policy layers,
     /// since that is what the agent actually runs (or, while `planned`, would
@@ -324,15 +315,11 @@ impl Launch {
     /// What `R` means on the layer being edited, as the new state and the words
     /// for it.
     ///
-    /// The same two-state shape as [`Self::cycle_network`], around a default
-    /// that is usually the opposite one: nothing stated means the workspace is
-    /// bound writable, except in a repository's main worktree. Either way the
-    /// first press always changes the effective answer and the second always
-    /// returns to inheriting.
+    /// The first press changes the effective access and the second clears the
+    /// override. Access defaults to writable when neither layer specifies it.
     fn cycle_writable_workspace(&mut self) -> String {
-        let inherited = self
-            .workspace
-            .grants_writable_workspace(self.writable_workspace_by_default());
+        let inherited =
+            self.interaction.ignore_workspace || self.workspace.grants_writable_workspace();
         self.interaction.writable_workspace = match self.interaction.writable_workspace {
             None => Some(!inherited),
             Some(_) => None,
@@ -343,7 +330,7 @@ impl Launch {
             Some(false) => "the workspace is mounted read-only for this interaction".to_owned(),
             Some(true) => "the workspace is mounted read-write for this interaction".to_owned(),
             None => format!(
-                "the workspace mount follows the Workspace policy again ({})",
+                "the workspace mount override was cleared ({})",
                 access_word(inherited)
             ),
         }
@@ -483,10 +470,7 @@ pub fn cycle_workspace_access(app: &mut App) {
         return;
     }
     if app.launch.scope == LaunchScope::Workspace {
-        let writable = !app
-            .launch
-            .workspace
-            .grants_writable_workspace(app.launch.writable_workspace_by_default());
+        let writable = !app.launch.workspace.grants_writable_workspace();
         workspace_change(
             app,
             WorkspaceLaunchChange::SetWritableWorkspace(Some(writable)),

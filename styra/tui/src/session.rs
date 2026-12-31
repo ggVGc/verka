@@ -527,10 +527,13 @@ fn plan_request(app: &App, workspace_id: String) -> PlanSession {
 ///
 /// `quota_noticed` is what this client has already raised a quota notice for,
 /// so replaying an announcement it has shown before does not show it again.
+/// `standing_launch` stands in for the interaction's own launch policy only
+/// when the server has none recorded for it.
 pub fn attach_live_interaction(
     client: &Client,
     interaction_id: &str,
     quota_noticed: &HashSet<QuotaNotice>,
+    standing_launch: &LaunchPolicy,
 ) -> Result<(App, Attachment)> {
     let started = Instant::now();
     tracing::debug!(
@@ -550,6 +553,7 @@ pub fn attach_live_interaction(
     let interaction = loaded.summary;
     let mut app = App::new(interaction.selection.clone(), interaction.id.clone());
     app.quota_noticed = quota_noticed.clone();
+    app.launch.interaction = loaded.launch.unwrap_or_else(|| standing_launch.clone());
     app.interactions
         .note_name(interaction.id.clone(), interaction.name.clone());
     note_branch_origins(client, &mut app, &interaction.workspace_id);
@@ -612,12 +616,18 @@ pub fn attach_live_interaction(
 
 /// Replay a stored journal into a fresh `App`, with no live agent attached.
 /// This is what `--view` opens directly, and what [`open_session`] falls back
-/// to once it finds no interaction serving the Session.
-pub fn open_stored(client: &Client, session_id: &str) -> Result<(App, Attachment)> {
+/// to once it finds no interaction serving the Session. `standing_launch` is
+/// used as it is in [`attach_live_interaction`].
+pub fn open_stored(
+    client: &Client,
+    session_id: &str,
+    standing_launch: &LaunchPolicy,
+) -> Result<(App, Attachment)> {
     let stored = client.stored_session(session_id)?;
     let name = stored.summary.name.clone();
     let workspace_id = stored.summary.workspace_id.clone();
     let mut app = App::new(stored.summary.selection, stored.summary.id);
+    app.launch.interaction = stored.launch.unwrap_or_else(|| standing_launch.clone());
     app.interactions.note_name(app.session_id.clone(), name);
     note_branch_origins(client, &mut app, &workspace_id);
     app.workspace.id = Some(stored.summary.workspace_id);
@@ -745,13 +755,14 @@ fn is_wire_backed(event: &styra_protocol::event::AgentEvent) -> bool {
 /// `interactions` is the listing the caller already holds. A Session found
 /// there is attached without asking again; one missing from it is asked about,
 /// since it may have started since that listing was taken — or be a finished
-/// one the listing left out. `quota_noticed` is passed on to
-/// [`attach_live_interaction`].
+/// one the listing left out. `quota_noticed` and `standing_launch` are passed
+/// on to [`attach_live_interaction`].
 pub fn open_session(
     client: &Client,
     session_id: &str,
     interactions: &[InteractionSummary],
     quota_noticed: &HashSet<QuotaNotice>,
+    standing_launch: &LaunchPolicy,
 ) -> Result<(App, Attachment)> {
     let listed = |interactions: &[InteractionSummary]| {
         interactions
@@ -763,26 +774,21 @@ pub fn open_session(
         ..InteractionQuery::default()
     };
     if listed(interactions) || listed(&client.list_interactions(&this_one)?) {
-        return attach_live_interaction(client, session_id, quota_noticed);
+        return attach_live_interaction(client, session_id, quota_noticed, standing_launch);
     }
-    open_stored(client, session_id)
+    open_stored(client, session_id, standing_launch)
 }
 
 /// Put the freshly opened screen `next` in place of `app`, carrying the
-/// operator's own state across (see [`App::adopt`]) and restoring the
-/// standing launch policy. Every switch between Interactions goes through
-/// here, so none of them loses what the others keep.
-pub fn switch_to(
-    app: &mut App,
-    live: &mut Attachment,
-    (mut next, next_live): (App, Attachment),
-    standing_launch: &LaunchPolicy,
-) {
+/// operator's own state across (see [`App::adopt`]). The launch policy is not
+/// part of that: it belongs to the Session, and `next` was opened with its
+/// own. Every switch between Interactions goes through here, so none of them
+/// loses what the others keep.
+pub fn switch_to(app: &mut App, live: &mut Attachment, (mut next, next_live): (App, Attachment)) {
     // Before adopting, which may reopen the preview or diff over it.
     next.set_view(crate::app::View::Events);
     next.focus = crate::app::Focus::List;
     next.adopt(app.take_operator_state());
-    next.launch.interaction = standing_launch.clone();
     next.interactions.rest();
     *app = next;
     *live = next_live;
@@ -817,7 +823,7 @@ pub fn resume_and_send(
     }
     match client.resume_session(&ResumeSession {
         id: app.session_id.clone(),
-        launch: app.launch.interaction.clone(),
+        launch: Some(app.launch.interaction.clone()),
         selection: Some(app.selection.clone()),
     }) {
         Ok(info) => {
@@ -860,7 +866,7 @@ pub fn restart(app: &App, client: &Client, live: &Attachment) -> Result<SessionI
     }
     client.resume_session(&ResumeSession {
         id: app.session_id.clone(),
-        launch: app.launch.interaction.clone(),
+        launch: Some(app.launch.interaction.clone()),
         selection: Some(app.selection.clone()),
     })
 }
@@ -1148,7 +1154,7 @@ pub fn branch_session(
     let started = client
         .resume_session(&ResumeSession {
             id: branched.id.clone(),
-            launch: app.launch.interaction.clone(),
+            launch: Some(app.launch.interaction.clone()),
             selection: Some(selection.clone()),
         })
         .and_then(|_| client.send_turn(&branched.id, turn(&message, &selection, contract)));

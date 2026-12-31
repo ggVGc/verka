@@ -77,12 +77,12 @@ impl MockEnvironment {
     fn request(selection: Selection) -> ResumeSession {
         ResumeSession {
             id: SESSION.into(),
-            launch: LaunchPolicy {
+            launch: Some(LaunchPolicy {
                 network: Some(true),
                 writable_workspace: Some(false),
                 templates: vec!["review-tools".into()],
                 ..LaunchPolicy::default()
-            },
+            }),
             selection: Some(selection),
         }
     }

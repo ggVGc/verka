@@ -191,6 +191,7 @@ fn navigator_keeps_focus_when_toggling_diff_and_switching_interactions() {
                                 next: 0,
                             },
                             queued: Vec::new(),
+                            launch: None,
                         },
                     ))
                 }

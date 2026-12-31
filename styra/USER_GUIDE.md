@@ -537,13 +537,14 @@ is unreachable now.
 
 ## Control isolation and reusable launch policy
 
-Press `d` before starting an interaction. The view has two layers: the
-Workspace policy (shared and durable) and this interaction's additions. `Tab`
-switches focused layer; `j`/`k` selects a mount.
+Press `Ctrl+S` before starting an interaction. The view has two layers: the
+Workspace policy (shared and durable) and this interaction's additions. `↑`/`↓`
+switch focused layer; `j`/`k` selects a mount.
 
 | Key | Focused-layer change |
 | --- | --- |
 | `w` | cycle network permission |
+| `R` | switch the workspace mount between read-write and read-only |
 | `T` | select Driva templates |
 | `m` / `x` | add a mount (prefilled with the Workspace path) / remove selected mount |
 | `I` | make this interaction add to, or ignore, Workspace policy |
@@ -563,7 +564,9 @@ the typed path when it exists, otherwise the highlighted match for the name
 being typed. `Esc` cancels.
 
 Workspace edits take effect for future launches everywhere in that Workspace.
-Interaction edits apply only to its next launch/resume unless promoted. Existing
+Interaction edits apply only to its next launch/resume unless promoted. That
+launch records them with the Session, so later resumes keep them; an edit you
+leave before sending a message is not kept. Existing
 live sandboxes are immutable, with one exception: while the interaction is idle,
 `m` and `x` still work (on either layer), and Styra restarts the agent under the
 new mounts, resuming the same conversation. The rest of the policy stays fixed
@@ -596,10 +599,14 @@ These are related but independent Workspace features:
 
 | Feature | How it is enabled | What a future interaction receives |
 | --- | --- | --- |
-| **Git checkout association** | When the TUI creates a Workspace, it finds the nearest enclosing checkout and records its canonical root automatically. | The checkout is mounted read-only at its host path; its Git metadata/common directory is writable, so Git can operate on that checkout. |
-| **Linked worktrees** | Send any message with `Ctrl+Enter` (or press `Ctrl+W`). | A branch and linked checkout of its own, mounted writable at `/tmp/styra/workspace`, plus the repository's shared Git metadata. When the Workspace is a subdirectory of its repository, only that subdirectory is writable; the rest of the checkout is read-only. |
+| **Git checkout association** | When the TUI creates a Workspace, it finds the nearest enclosing checkout and records its canonical root automatically. | The checkout is exposed read-only when mounted separately from the interaction's workspace. The Git metadata and common directory are writable. |
+| **Linked worktrees** | Send any message with `Ctrl+Enter` (or press `Ctrl+W`). | A branch and linked checkout of its own, mounted at `/tmp/styra/workspace`, plus the repository's shared Git metadata. When the Workspace is a subdirectory of its repository, only that subdirectory is the workspace mount; the rest of the checkout is read-only. |
 
-The automatic repository association is visible in Workspace metadata. Press `d`, then
+The interaction's workspace mount is read-write in both main and linked
+worktrees by default. In Details (`Ctrl+S`), use `R` on a policy pane to set
+its access explicitly.
+
+The automatic repository association is visible in Workspace metadata. Press `Ctrl+S`, then
 `G`, to replace it; enter any path inside the checkout and Styra stores its
 root. Submit an empty path to clear it. A non-TUI client can also update it
 through the local socket API:
@@ -641,7 +648,7 @@ without a prompt keeps the bare Session id; naming never fails a launch. The
 agent simply works where it is put and can commit freely; your
 own checkout is not mounted, so nothing it does reaches the files or the branch
 you have open. Resuming the Session comes back to the same checkout with its
-uncommitted work intact, and the details view (`d`) names it as the
+uncommitted work intact, and the details view (`Ctrl+S`) names it as the
 interaction's workspace, beside the Workspace's own host path.
 
 Branching such a Session (`B`) gives the new one a checkout of its own, forked

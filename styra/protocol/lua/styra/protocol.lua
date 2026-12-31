@@ -668,7 +668,7 @@ M.types.ResumeSession = {
   deny_unknown_fields = true,
   fields = {
     { name = "id", required = true, type = { kind = "string" } },
-    { name = "launch", required = false, type = { kind = "ref", name = "LaunchPolicy" } },
+    { name = "launch", required = false, type = { kind = "optional", inner = { kind = "ref", name = "LaunchPolicy" } } },
     { name = "selection", required = false, type = { kind = "optional", inner = { kind = "ref", name = "Selection" } } },
   },
 }
@@ -996,7 +996,6 @@ M.types.DrivaOptions = {
     { name = "writable_mounts", required = false, type = { kind = "ref", name = "WritableMountMode" } },
     { name = "template_run", required = false, type = { kind = "optional", inner = { kind = "string" } } },
     { name = "template_test", required = false, type = { kind = "optional", inner = { kind = "string" } } },
-    { name = "workspace_read_only_by_default", required = false, type = { kind = "boolean" } },
   },
 }
 
@@ -1115,6 +1114,7 @@ M.types.LoadedInteraction = {
     { name = "summary", required = true, type = { kind = "ref", name = "InteractionSummary" } },
     { name = "updates", required = true, type = { kind = "ref", name = "Updates" } },
     { name = "queued", required = true, type = { kind = "list", item = { kind = "ref", name = "QueuedMessage" } } },
+    { name = "launch", required = false, type = { kind = "optional", inner = { kind = "ref", name = "LaunchPolicy" } } },
   },
 }
 
@@ -1169,6 +1169,7 @@ M.types.StoredSession = {
     { name = "events", required = true, type = { kind = "list", item = { kind = "ref", name = "AgentEvent" } } },
     { name = "raw", required = true, type = { kind = "list", item = { kind = "ref", name = "RawLine" } } },
     { name = "working_directory", required = false, type = { kind = "optional", inner = { kind = "string", path = true } } },
+    { name = "launch", required = false, type = { kind = "optional", inner = { kind = "ref", name = "LaunchPolicy" } } },
   },
 }
 
@@ -3139,7 +3140,7 @@ end
 
 --- Fields of `data`:
 ---   id         string
----   launch     LaunchPolicy  (optional)
+---   launch     LaunchPolicy|null  (optional)
 ---   selection  Selection|null  (optional)
 function M.request.resume_session(data)
   return M.build("resume_session", data)

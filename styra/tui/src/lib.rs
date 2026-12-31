@@ -437,9 +437,9 @@ pub fn run() -> Result<()> {
     // plainly before the terminal is taken over.
     let mut app;
     let mut live: Attachment;
-    // The launch inputs this client works with, kept alongside `app` because
-    // every rebuilt App adopts them: they belong to the operator's session at
-    // the terminal, not to whichever Session is on screen.
+    // What a blank screen starts from, and what a Session with no launch policy
+    // recorded falls back to. Never edited from the Session on screen, whose
+    // policy is its own and must not reach another.
     let (standing_selection, mut launch) = standing_launch(&preferences_path, &cli)?;
 
     if let Some(view) = &view_target {
@@ -447,8 +447,7 @@ pub fn run() -> Result<()> {
         // than going through `open_session`, which would attach to a live
         // interaction if one happened to be serving the Session.
         let id = session::session_id_from_target(view)?;
-        (app, live) = session::open_stored(&client, &id)?;
-        app.launch.interaction = launch.clone();
+        (app, live) = session::open_stored(&client, &id, &launch)?;
     } else {
         let selection = standing_selection;
         let prompt = cli.prompt.join(" ");
@@ -479,9 +478,9 @@ pub fn run() -> Result<()> {
                         &interaction.id,
                         &fleet,
                         &app.quota_noticed,
+                        &launch,
                     ) {
-                        Ok((mut next, next_live)) => {
-                            next.launch.interaction = launch.clone();
+                        Ok((next, next_live)) => {
                             app = next;
                             live = next_live;
                             event_loop::open_interaction_navigator(
@@ -646,7 +645,7 @@ pub fn run() -> Result<()> {
                 // The sandbox policy is part of that inherited context: a new
                 // session started from here begins with whatever the operator
                 // had built up, rather than resetting to the saved default.
-                launch = app.launch.interaction.clone();
+                // `pending_app_from_session` carries it to that session alone.
                 active_workspace =
                     workspace_for_new_session(&app, &active_workspace, &client.list_workspaces()?);
                 app = pending_app_from_session(&app, &active_workspace);
@@ -671,12 +670,12 @@ fn open_session_view(
     live: &mut Attachment,
     session_id: &str,
 ) -> bool {
-    match session::open_session(client, session_id, interactions, &app.quota_noticed) {
+    match session::open_session(client, session_id, interactions, &app.quota_noticed, launch) {
         Ok(opened) => {
             // A switch made from a picker lands on the Interaction itself,
             // not back in the navigator it may have been made over.
             app.interactions.close();
-            session::switch_to(app, live, opened, launch);
+            session::switch_to(app, live, opened);
             true
         }
         Err(error) => {

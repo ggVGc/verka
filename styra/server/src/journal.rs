@@ -17,8 +17,8 @@
 use crate::agent::{Profile, Selection, SessionMeta};
 use crate::event::{decode_line, AgentEvent, BranchDirection, Protocol};
 use crate::protocol::{
-    CompletionState, ComposerState, Contract, Direction, Integration, QueuedMessage, RawLine,
-    SessionOrigin, SessionSummary, COMPOSER_HISTORY_LIMIT,
+    CompletionState, ComposerState, Contract, Direction, Integration, LaunchPolicy, QueuedMessage,
+    RawLine, SessionOrigin, SessionSummary, COMPOSER_HISTORY_LIMIT,
 };
 use crate::worktree::Checkout;
 use anyhow::{Context, Result};
@@ -66,6 +66,12 @@ struct StoredSessionMeta {
     /// operator's answer has to survive the interaction being resumed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auto_commit: Option<bool>,
+    /// The Session's own half of the launch policy, as it was last launched
+    /// or resumed, so resuming it from any client keeps its sandbox. The
+    /// Workspace's half is not copied here: it is merged in at each launch.
+    /// `None` for a Session last launched before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch: Option<LaunchPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     diff_branch: Option<String>,
     /// The linked checkout and branch this Session works in, for a Session
@@ -655,6 +661,7 @@ fn write_session_meta(
         contract: None,
         auto_retry: false,
         auto_commit: None,
+        launch: None,
         diff_branch: None,
         checkout: None,
         previous_branches: Vec::new(),
@@ -1143,6 +1150,27 @@ pub fn store_session_auto_retry(path: &Path, auto_retry: bool) -> Result<()> {
     }
     stored.auto_retry = auto_retry;
     write_stored_session_meta(&directory, &stored)
+}
+
+/// The launch policy of this Session's own, without its Workspace's. `None`
+/// if it was last launched before the policy was recorded.
+pub fn read_session_launch(path: &Path) -> Result<Option<LaunchPolicy>> {
+    Ok(read_stored_session_meta(path)?.launch)
+}
+
+/// Record the policy this Session is being launched or resumed under.
+pub fn store_session_launch(path: &Path, launch: &LaunchPolicy) -> Result<()> {
+    let directory = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    let mut stored = read_stored_session_meta(directory)?;
+    if stored.launch.as_ref() == Some(launch) {
+        return Ok(());
+    }
+    stored.launch = Some(launch.clone());
+    write_stored_session_meta(directory, &stored)
 }
 
 /// The comparison branch saved for this interaction’s diff view.

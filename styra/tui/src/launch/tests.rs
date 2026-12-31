@@ -112,17 +112,17 @@ fn network_toggles_against_the_workspace_policy_and_back_to_inheriting() {
 #[test]
 fn the_workspace_mount_is_made_read_only_against_what_would_be_inherited() {
     let mut app = pending();
-    assert!(app.launch.effective().grants_writable_workspace(true));
+    assert!(app.launch.effective().grants_writable_workspace());
 
     cycle_workspace_access(&mut app);
     assert_eq!(app.launch.interaction.writable_workspace, Some(false));
-    assert!(!app.launch.effective().grants_writable_workspace(true));
+    assert!(!app.launch.effective().grants_writable_workspace());
     // Changing it changes what would be launched, so the plan is re-asked.
     assert!(wants_plan(&app));
 
     cycle_workspace_access(&mut app);
     assert_eq!(app.launch.interaction.writable_workspace, None);
-    assert!(app.launch.effective().grants_writable_workspace(true));
+    assert!(app.launch.effective().grants_writable_workspace());
 
     // Against a Workspace that has already withdrawn it, the first press is
     // the one that grants it back.
@@ -130,45 +130,16 @@ fn the_workspace_mount_is_made_read_only_against_what_would_be_inherited() {
         writable_workspace: Some(false),
         ..LaunchPolicy::default()
     });
-    assert!(!app.launch.effective().grants_writable_workspace(true));
+    assert!(!app.launch.effective().grants_writable_workspace());
     cycle_workspace_access(&mut app);
     assert_eq!(app.launch.interaction.writable_workspace, Some(true));
-    assert!(app.launch.effective().grants_writable_workspace(true));
-}
+    assert!(app.launch.effective().grants_writable_workspace());
 
-/// In the repository's main worktree the server plans the unstated answer
-/// as read-only, so there the first press is the one that grants write
-/// access, on either layer.
-#[test]
-fn in_the_main_worktree_the_first_press_grants_write_access() {
-    let mut app = pending();
-    let effective = app.launch.effective();
-    app.launch.plan(
-        app.selection.clone(),
-        effective,
-        Some(DrivaOptions {
-            workspace_read_only_by_default: true,
-            ..options("planned")
-        }),
-    );
-    assert!(!app.launch.writable_workspace_by_default());
-
-    let message = app.launch.cycle_writable_workspace();
-    assert_eq!(app.launch.interaction.writable_workspace, Some(true));
-    assert!(message.contains("read-write"), "{message}");
-    let message = app.launch.cycle_writable_workspace();
-    assert_eq!(app.launch.interaction.writable_workspace, None);
-    assert!(message.ends_with("(ro)"), "{message}");
-
-    toggle_scope(&mut app);
     cycle_workspace_access(&mut app);
-    assert_eq!(
-        app.take_request(),
-        Some(Request::ChangeWorkspaceLaunch {
-            change: WorkspaceLaunchChange::SetWritableWorkspace(Some(true)),
-            clear_interaction: false,
-        })
-    );
+    app.launch.interaction.ignore_workspace = true;
+    cycle_workspace_access(&mut app);
+    assert_eq!(app.launch.interaction.writable_workspace, Some(false));
+    assert!(!app.launch.effective().grants_writable_workspace());
 }
 
 /// The Workspace's own answer is the server's to keep, so `R` on that pane

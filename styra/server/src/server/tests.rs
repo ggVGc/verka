@@ -1443,7 +1443,7 @@ fn a_sealed_session_cannot_be_resumed() {
     let error = state
         .resume_session(ResumeSession {
             id: id.clone(),
-            launch: LaunchPolicy::default(),
+            launch: None,
             selection: None,
         })
         .unwrap_err();
@@ -1461,7 +1461,7 @@ fn a_sealed_session_cannot_be_resumed() {
     let error = state
         .resume_session(ResumeSession {
             id: id.clone(),
-            launch: LaunchPolicy::default(),
+            launch: None,
             selection: None,
         })
         .unwrap_err();
@@ -1473,6 +1473,56 @@ fn a_sealed_session_cannot_be_resumed() {
         journal::read_session_completed(&session_path).unwrap(),
         CompletionState::Sealed
     );
+}
+
+/// A client opening a Session is told the policy it last launched under, from
+/// the journal and from the row a previous server left alike, so that what it
+/// resumes with is the Session's own.
+#[test]
+fn opening_a_session_reports_its_recorded_launch_policy() {
+    let StoredSession {
+        state,
+        store,
+        host,
+        workspace,
+        id,
+        session_path,
+        _directory,
+        ..
+    } = stored_session("recorded-launch");
+    let recorded = |state: &ServerState| {
+        let Response::StoredSession(stored) = state
+            .handle(Request::StoredSession {
+                id: id.clone(),
+                raw: false,
+            })
+            .unwrap()
+        else {
+            panic!("expected a stored session");
+        };
+        stored.launch
+    };
+    assert_eq!(recorded(&state), None, "none was recorded yet");
+
+    let launch = LaunchPolicy {
+        writable_workspace: Some(false),
+        ..LaunchPolicy::default()
+    };
+    journal::store_session_launch(&session_path, &launch).unwrap();
+    assert_eq!(recorded(&state), Some(launch.clone()));
+
+    crate::roster::Roster::open(&store).publish(vec![(
+        session_path,
+        listed_interaction(&id, &workspace.id, &host, InteractionActivity::Stopped),
+        DrivaOptions::default(),
+    )]);
+    let restarted = ServerState::new(store.clone(), store.with_extension("sock"));
+    let Response::InteractionLoaded(loaded) =
+        restarted.handle(Request::LoadInteraction { id }).unwrap()
+    else {
+        panic!("expected the restored row to open");
+    };
+    assert_eq!(loaded.launch, Some(launch));
 }
 
 #[test]
@@ -2423,21 +2473,19 @@ fn a_read_only_workspace_policy_plans_the_workspace_mount_read_only() {
     std::fs::remove_dir_all(host).ok();
 }
 
-/// A launch in the repository's main worktree works in the operator's own
-/// checkout, so its workspace mount is read-only until a layer grants it;
-/// a worktree of the launch's own is writable as before. The plan says
-/// which default applied, for the view to name what an unstated answer means.
 #[test]
-fn the_main_worktree_is_planned_read_only_unless_a_layer_grants_it() {
-    let store = temp_path("main-worktree-read-only-store");
-    let host = temp_path("main-worktree-read-only-host");
+fn workspace_access_is_independent_of_worktree_type() {
+    let store = temp_path("worktree-access-store");
+    let host = temp_path("worktree-access-host");
     std::fs::remove_dir_all(&store).ok();
     std::fs::remove_dir_all(&host).ok();
     std::fs::create_dir_all(&host).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
+    let workspace =
+        crate::workspace::create_with_repository(git.as_ref(), &store, &host, None, Some(&host))
+            .unwrap();
     let state = ServerState::with_git(git, store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
     let plan = |launch: LaunchPolicy, create_worktree: bool| {
         state
             .plan_session(crate::protocol::PlanSession {
@@ -2452,6 +2500,7 @@ fn the_main_worktree_is_planned_read_only_unless_a_layer_grants_it() {
     let access_of = |plan: &DrivaOptions, checkout: &Path| {
         plan.mounts
             .iter()
+            .filter(|attributed| attributed.origin == MountOrigin::Workspace)
             .find_map(|attributed| match &attributed.mount {
                 Mount::Bind { source, access, .. } if source == checkout => Some(*access),
                 _ => None,
@@ -2460,29 +2509,25 @@ fn the_main_worktree_is_planned_read_only_unless_a_layer_grants_it() {
     };
     let canonical = host.canonicalize().unwrap();
 
-    let in_main = plan(LaunchPolicy::default(), false);
-    assert!(in_main.workspace_read_only_by_default);
-    assert_eq!(access_of(&in_main, &canonical), MountAccess::ReadOnly);
-
-    let granted = plan(
-        LaunchPolicy {
-            writable_workspace: Some(true),
-            ..LaunchPolicy::default()
-        },
-        false,
-    );
-    assert_eq!(access_of(&granted, &canonical), MountAccess::ReadWrite);
-
     let worktrees = state
         .workspace_worktrees(&workspace, true)
         .unwrap()
         .unwrap();
-    let in_worktree = plan(LaunchPolicy::default(), true);
-    assert!(!in_worktree.workspace_read_only_by_default);
-    assert_eq!(
-        access_of(&in_worktree, &worktrees.path(PENDING_SESSION_ID)),
-        MountAccess::ReadWrite
-    );
+    for (create_worktree, checkout) in [
+        (false, canonical),
+        (true, worktrees.path(PENDING_SESSION_ID)),
+    ] {
+        let default = plan(LaunchPolicy::default(), create_worktree);
+        assert_eq!(access_of(&default, &checkout), MountAccess::ReadWrite);
+        let read_only = plan(
+            LaunchPolicy {
+                writable_workspace: Some(false),
+                ..LaunchPolicy::default()
+            },
+            create_worktree,
+        );
+        assert_eq!(access_of(&read_only, &checkout), MountAccess::ReadOnly);
+    }
 
     std::fs::remove_dir_all(store).ok();
     std::fs::remove_dir_all(host).ok();
@@ -2845,7 +2890,7 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
     let error = state
         .resume_session(ResumeSession {
             id: "0000000000001-1-1".into(),
-            launch: LaunchPolicy::default(),
+            launch: None,
             selection: None,
         })
         .unwrap_err();
@@ -2856,7 +2901,7 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
     let error = state
         .resume_session(ResumeSession {
             id: "0000000000001-1-1".into(),
-            launch: LaunchPolicy::default(),
+            launch: None,
             selection: Some(Selection::parse("claude:claude-opus-5/high").unwrap()),
         })
         .unwrap_err();
@@ -2870,7 +2915,7 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
     let error = state
         .resume_session(ResumeSession {
             id: "0000000000001-1-1".into(),
-            launch: LaunchPolicy::default(),
+            launch: None,
             selection: Some(Selection::parse("codex:gpt-5.6-luna/low").unwrap()),
         })
         .unwrap_err();

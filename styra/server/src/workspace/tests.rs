@@ -134,7 +134,7 @@ fn a_stored_launch_policy_outlives_other_metadata_edits() {
         WorkspaceLaunchChange::SetWritableWorkspace(Some(false)),
     )
     .unwrap();
-    assert!(!stored.grants_writable_workspace(true));
+    assert!(!stored.grants_writable_workspace());
     assert_eq!(stored.templates, launch.templates, "the rest is untouched");
 
     let stored = change_launch(

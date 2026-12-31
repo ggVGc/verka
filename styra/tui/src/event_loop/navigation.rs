@@ -121,9 +121,9 @@ pub(super) fn make_interaction_current(
     }
     let id = interaction.id.clone();
     session::save_composer(app, client, true);
-    match session::attach_live_interaction(client, &id, &app.quota_noticed) {
+    match session::attach_live_interaction(client, &id, &app.quota_noticed, standing_launch) {
         Ok(opened) => {
-            session::switch_to(app, live, opened, standing_launch);
+            session::switch_to(app, live, opened);
             // The Workspace list is only filled when the navigator is opened,
             // so a switch made with it closed — `n` — would otherwise land on
             // a screen that cannot name the Workspace it is in, and the title

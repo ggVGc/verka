@@ -646,10 +646,8 @@ impl ServerState {
         self.with_rebase_conversation(id, |branch| {
             self.resume_session(ResumeSession {
                 id: branch.id.clone(),
-                launch: self
-                    .interaction(id)
-                    .map(|source| source.launch.clone())
-                    .unwrap_or_default(),
+                // The branch carries its source's policy.
+                launch: None,
                 selection: None,
             })?;
             let interaction = self.interaction(&branch.id)?;

@@ -192,8 +192,11 @@ pub enum WorkspaceLaunchChange {
 #[serde(deny_unknown_fields)]
 pub struct ResumeSession {
     pub id: String,
-    #[serde(default)]
-    pub launch: LaunchPolicy,
+    /// The Session's own launch policy from here on, replacing the recorded
+    /// one. `None` keeps the policy it last launched under, so a client that
+    /// says nothing about the sandbox does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchPolicy>,
     /// The model and reasoning effort to revive the session on. `None` keeps
     /// the selection the Session is stored with, which is what an unattended
     /// resume (a rate-limit retry) wants; a client sends its own so an
@@ -310,6 +313,11 @@ pub struct LoadedInteraction {
     pub summary: InteractionSummary,
     pub updates: Updates,
     pub queued: Vec<QueuedMessage>,
+    /// The interaction's own launch policy, which a resume should carry
+    /// unless the operator changes it. `None` for a Session last launched
+    /// before the policy was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchPolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -325,6 +333,9 @@ pub struct StoredSession {
     /// Session's checkout; a replay screen shows that instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_directory: Option<PathBuf>,
+    /// The Session's own launch policy; see [`LoadedInteraction::launch`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<LaunchPolicy>,
 }
 
 /// A provider's own persisted session file, kept distinct from Styra's wire

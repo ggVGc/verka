@@ -150,20 +150,19 @@ the pass is scoped to the Workspace covering the current directory.
 templates, extra mounts, network permission, and workspace mount access every
 launch there starts from.
 When a client associates a Git checkout, its canonical root is stored in the
-same metadata. Every launch then mounts the checkout at its host path read-only
-and mounts its `.git` metadata writable. Linked worktrees additionally expose
+same metadata. The associated checkout is exposed read-only when mounted
+separately from the interaction's workspace, and its `.git` metadata is mounted
+writable. Linked worktrees additionally expose
 the main checkout and common Git directory at the absolute paths recorded in
 their `.git` pointer.
-An individual interaction adds its own on top. The details view (`d`) shows
+An individual interaction adds its own on top. The details view (`Ctrl+S`) shows
 the Workspace and current interaction metadata alongside the effective
 sandbox. Before launch it also shows the two policy layers as panes and edits
-either one: `Tab` moves the keys between them, and the
+either one. The arrow keys move focus between the panes, and the
 focused pane is the one `w`, `R`, `T`, `m` and `x` change. The workspace
-directory itself is mounted read-write unless a layer says otherwise — or,
-when the launch works in its repository's main worktree rather than a linked
-one, read-only unless a layer grants it — which is what `R` says: it is the one mount `m` and `x` cannot reach, since the server
-assembles it from the Workspace's host path — or, with worktrees on, from the
-interaction's own checkout — rather than from a policy row. A read-only
+directory itself is mounted read-write in both main and linked worktrees unless
+a policy layer sets it read-only with `R`. The server assembles that mount
+from the Workspace's host path or the interaction's own checkout. A read-only
 workspace still leaves a Git checkout's `.git` metadata writable, so
 an agent confined this way can read history without editing the tree. Edits to
 the Workspace
@@ -172,7 +171,9 @@ there picks them up; `D` keeps this interaction's own settings as this client's
 starting point instead, and `U` moves them up into the Workspace's policy. An
 interaction that asks for nothing runs under exactly the Workspace's policy; `I`
 makes one ignore it entirely, which is how a single interaction drops a grant the
-Workspace makes.
+Workspace makes. An interaction's own settings are recorded with its Session
+each time it launches or resumes, so reopening it from any client resumes it
+under them, and a branch inherits its source's.
 
 Sessions run on Driva's private root: the base system read-only and nothing
 else — no host root, no home. The details view lists it under the mounts,
@@ -220,7 +221,7 @@ Operations:
 | `plan_session` | Workspace id and the same launch inputs, creating nothing | `session_plan` |
 | `list_templates` | Workspace id | `templates` |
 | `list_models` | none | `models` (every model a session can be launched on, provider by provider and most capable first, each with the reasoning-effort rungs it accepts and the one a launch takes by itself) |
-| `resume_session` | Session id and this launch's own policy | `session_resumed` |
+| `resume_session` | Session id and optionally this launch's own policy (omitted keeps the Session's recorded one) | `session_resumed` |
 | `convert_session_provider` | Session id | `session_converted` (the same stopped Session with its native transcript converted to the other provider and a provider-change marker in its log) |
 | `branch_session` | Session id, optional history cutoff (`at_ms`), history choice (`through_selected` or `selected_only`), optional destination provider and checkout choice (`share_source` or `new_worktree`) | `session_branched` (a new sibling Session seeded with the chosen source history; both Sessions gain a `branch` marker event linking to the other) |
 | `rename_session` | Session id and optional name | `session_renamed` |
@@ -431,7 +432,7 @@ The path must exist, since a path that is not there cannot be mounted either.
 A path no mount carries asks before it is inserted: `r` mounts it readable, `w`
 writable, and `n` inserts it without mounting anything. The grant lands in this
 interaction's own layer of the launch policy (visible in the details view under
-`d`, and movable up to the Workspace with `U`), so like every mount edit it
+`Ctrl+S`, and movable up to the Workspace with `U`), so like every mount edit it
 applies when the Session next launches or resumes. A running interaction's
 mounts are fixed for its lifetime, so there the path is inserted with a note
 that the sandbox cannot reach it.

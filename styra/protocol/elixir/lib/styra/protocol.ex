@@ -678,7 +678,7 @@ defmodule Styra.Protocol do
       deny_unknown_fields: true,
       fields: [
         %{name: "id", required: true, type: %{kind: :string}},
-        %{name: "launch", required: false, type: %{kind: :ref, name: "LaunchPolicy"}},
+        %{name: "launch", required: false, type: %{kind: :optional, inner: %{kind: :ref, name: "LaunchPolicy"}}},
         %{name: "selection", required: false, type: %{kind: :optional, inner: %{kind: :ref, name: "Selection"}}}
       ]
     },
@@ -1005,8 +1005,7 @@ defmodule Styra.Protocol do
         %{name: "new_session", required: false, type: %{kind: :boolean}},
         %{name: "writable_mounts", required: false, type: %{kind: :ref, name: "WritableMountMode"}},
         %{name: "template_run", required: false, type: %{kind: :optional, inner: %{kind: :string}}},
-        %{name: "template_test", required: false, type: %{kind: :optional, inner: %{kind: :string}}},
-        %{name: "workspace_read_only_by_default", required: false, type: %{kind: :boolean}}
+        %{name: "template_test", required: false, type: %{kind: :optional, inner: %{kind: :string}}}
       ]
     },
 
@@ -1124,7 +1123,8 @@ defmodule Styra.Protocol do
       fields: [
         %{name: "summary", required: true, type: %{kind: :ref, name: "InteractionSummary"}},
         %{name: "updates", required: true, type: %{kind: :ref, name: "Updates"}},
-        %{name: "queued", required: true, type: %{kind: :list, item: %{kind: :ref, name: "QueuedMessage"}}}
+        %{name: "queued", required: true, type: %{kind: :list, item: %{kind: :ref, name: "QueuedMessage"}}},
+        %{name: "launch", required: false, type: %{kind: :optional, inner: %{kind: :ref, name: "LaunchPolicy"}}}
       ]
     },
 
@@ -1178,7 +1178,8 @@ defmodule Styra.Protocol do
         %{name: "summary", required: true, type: %{kind: :ref, name: "SessionSummary"}},
         %{name: "events", required: true, type: %{kind: :list, item: %{kind: :ref, name: "AgentEvent"}}},
         %{name: "raw", required: true, type: %{kind: :list, item: %{kind: :ref, name: "RawLine"}}},
-        %{name: "working_directory", required: false, type: %{kind: :optional, inner: %{kind: :string, path: true}}}
+        %{name: "working_directory", required: false, type: %{kind: :optional, inner: %{kind: :string, path: true}}},
+        %{name: "launch", required: false, type: %{kind: :optional, inner: %{kind: :ref, name: "LaunchPolicy"}}}
       ]
     },
 
@@ -3022,7 +3023,7 @@ defmodule Styra.Protocol do
     Fields of `data`:
 
       * `id       `  string
-      * `launch   `  LaunchPolicy  (optional)
+      * `launch   `  LaunchPolicy|null  (optional)
       * `selection`  Selection|null  (optional)
     """
     def resume_session(data), do: Styra.Protocol.build("resume_session", data)

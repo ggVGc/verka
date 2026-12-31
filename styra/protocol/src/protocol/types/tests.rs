@@ -242,9 +242,7 @@ fn an_empty_overlay_leaves_the_workspace_policy_as_it_is() {
 /// nothing and be overridable from both sides.
 #[test]
 fn the_workspace_mount_is_writable_until_a_layer_says_otherwise() {
-    assert!(LaunchPolicy::default().grants_writable_workspace(true));
-    // In a main worktree the unstated answer is read-only instead.
-    assert!(!LaunchPolicy::default().grants_writable_workspace(false));
+    assert!(LaunchPolicy::default().grants_writable_workspace());
     // Stating it is asking for something, so the Workspace that holds it is
     // not one with no policy at all.
     assert!(!LaunchPolicy {
@@ -260,7 +258,7 @@ fn the_workspace_mount_is_writable_until_a_layer_says_otherwise() {
     // Stated by the Workspace, inherited by a launch that says nothing.
     let merged = LaunchPolicy::merge(&read_only, &LaunchPolicy::default());
     assert_eq!(merged.writable_workspace, Some(false));
-    assert!(!merged.grants_writable_workspace(true));
+    assert!(!merged.grants_writable_workspace());
 
     // And taken back by one that does say something.
     let merged = LaunchPolicy::merge(
@@ -270,13 +268,11 @@ fn the_workspace_mount_is_writable_until_a_layer_says_otherwise() {
             ..LaunchPolicy::default()
         },
     );
-    assert!(merged.grants_writable_workspace(true));
-    // Stated, it holds over the main worktree's read-only default too.
-    assert!(merged.grants_writable_workspace(false));
+    assert!(merged.grants_writable_workspace());
 
     // Stated by the launch alone, over a Workspace with no answer.
     let merged = LaunchPolicy::merge(&LaunchPolicy::default(), &read_only);
-    assert!(!merged.grants_writable_workspace(true));
+    assert!(!merged.grants_writable_workspace());
 
     // An ignore-workspace launch carries its own answer and nothing else's.
     let merged = LaunchPolicy::merge(
@@ -289,5 +285,5 @@ fn the_workspace_mount_is_writable_until_a_layer_says_otherwise() {
             ..LaunchPolicy::default()
         },
     );
-    assert!(merged.grants_writable_workspace(true));
+    assert!(merged.grants_writable_workspace());
 }

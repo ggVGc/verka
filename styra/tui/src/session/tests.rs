@@ -125,26 +125,90 @@ fn summary(id: &str, created_at_ms: u64, last_event_at_ms: Option<u64>) -> Sessi
 /// Every way of switching Interactions carries what the operator put on
 /// the screen being left, not only the navigator's.
 #[test]
-fn switching_carries_the_operators_state_and_the_standing_launch() {
+fn switching_carries_the_operators_state_but_not_the_launch_policy() {
     let selection = Selection::new(Provider::Codex);
     let mut app = App::new(selection.clone(), "session-1");
     app.outbox.set_contract(Some(Contract::Lines));
     app.recent_models = vec!["gpt-5.6-sol".into()];
+    app.launch.interaction.writable_workspace = Some(false);
     let mut live = Attachment::Detached;
-    let standing = LaunchPolicy {
+    let own = LaunchPolicy {
         templates: vec!["rust".into()],
         ..Default::default()
     };
 
-    let next = App::new(selection, "session-2");
+    let mut next = App::new(selection, "session-2");
+    next.launch.interaction = own.clone();
     let next_live = Attachment::Attached { cursor: 7 };
-    switch_to(&mut app, &mut live, (next, next_live), &standing);
+    switch_to(&mut app, &mut live, (next, next_live));
 
     assert_eq!(app.session_id, "session-2");
     assert!(matches!(live, Attachment::Attached { cursor: 7 }));
     assert_eq!(app.outbox.contract(), Some(Contract::Lines));
     assert_eq!(app.recent_models, vec!["gpt-5.6-sol".to_owned()]);
-    assert_eq!(app.launch.interaction, standing);
+    assert_eq!(app.launch.interaction, own);
+}
+
+/// Opening a stopped Session and sending to it resumes it under the policy
+/// the server recorded, whatever this client's standing one says. Only a
+/// Session with none recorded falls back to that.
+#[test]
+fn an_opened_session_resumes_under_its_own_launch_policy() {
+    use std::sync::Mutex;
+    use styra_protocol::{Request, Response};
+
+    struct StoredServer {
+        launch: Option<LaunchPolicy>,
+        resumed: Mutex<Option<ResumeSession>>,
+    }
+    impl styra_server::InProcessServer for StoredServer {
+        fn handle(&self, request: Request) -> anyhow::Result<Response> {
+            match request {
+                Request::StoredSession { id, .. } => {
+                    Ok(Response::StoredSession(styra_protocol::StoredSession {
+                        summary: summary(&id, 0, None),
+                        events: Vec::new(),
+                        raw: Vec::new(),
+                        working_directory: None,
+                        launch: self.launch.clone(),
+                    }))
+                }
+                Request::ResumeSession(request) => {
+                    *self.resumed.lock().unwrap() = Some(request);
+                    anyhow::bail!("nothing to launch in a test")
+                }
+                _ => anyhow::bail!("not needed"),
+            }
+        }
+
+        fn shutdown(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    let access = |writable| LaunchPolicy {
+        writable_workspace: Some(writable),
+        ..LaunchPolicy::default()
+    };
+    for (recorded, standing, expected) in [
+        (Some(access(false)), LaunchPolicy::default(), access(false)),
+        (
+            Some(LaunchPolicy::default()),
+            access(false),
+            LaunchPolicy::default(),
+        ),
+        (None, access(false), access(false)),
+    ] {
+        let server = std::sync::Arc::new(StoredServer {
+            launch: recorded,
+            resumed: Mutex::new(None),
+        });
+        let client = Client::in_process(server.clone());
+        let (mut app, mut live) = open_stored(&client, "session", &standing).unwrap();
+        resume_and_send(&mut app, &client, &mut live, "go on".into(), None);
+        let resumed = server.resumed.lock().unwrap().take().unwrap();
+        assert_eq!(resumed.launch, Some(expected));
+    }
 }
 
 #[test]

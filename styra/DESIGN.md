@@ -1209,7 +1209,7 @@ Opening another Session (`Ctrl+V`) adopts that Session's recorded launch selecti
 
 ### Workspace, interaction, and sandbox details
 
-The details view (`d`) shows the complete server snapshot of the Workspace,
+The details view (`Ctrl+S`) shows the complete server snapshot of the Workspace,
 the current Interaction's state, and answers "what can this agent touch":
 isolation backend, command, working directory, network policy, and every mount. On a live
 interaction that is a record, captured at spawn from the same `ExecutionRequest`
@@ -1258,7 +1258,9 @@ something the Workspace grants, so `ignore_workspace` (`I`) does: that launch
 ignores the Workspace's policy entirely and carries its own.
 
 The two layers are kept in two different places, so an edit to each is made
-durable differently. This client owns the overlay: it lives in memory until `D`
+durable differently. This client owns the overlay while it is being edited: it
+lives in memory until a launch or resume records it with the Session, which is
+where every client opening that Session reads it back from, or until `D`
 saves it as the client's standing default (only that half — saving the merge
 would carry grants meant for one Workspace into launches everywhere else). The
 server owns the Workspace's, and every launch path merges the *stored* one, so an

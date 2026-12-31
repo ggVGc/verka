@@ -370,11 +370,11 @@ fn planning_carries_the_launch_inputs_without_naming_a_session() {
 fn resume_names_only_the_existing_session_and_launch_policy() {
     let request = Request::ResumeSession(ResumeSession {
         id: "styra-1".into(),
-        launch: LaunchPolicy {
+        launch: Some(LaunchPolicy {
             network: Some(true),
             templates: vec!["rust".into()],
             ..LaunchPolicy::default()
-        },
+        }),
         selection: None,
     });
     let json = serde_json::to_value(&request).unwrap();
@@ -400,6 +400,8 @@ fn resume_names_only_the_existing_session_and_launch_policy() {
             resume.selection,
             Some(Selection::parse("codex:gpt-5.6-luna/low").unwrap())
         );
+        // Saying nothing is not the same as asking for an empty policy.
+        assert_eq!(resume.launch, None);
     }
 }
 

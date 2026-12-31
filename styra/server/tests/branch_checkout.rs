@@ -15,7 +15,7 @@ use styra_server::event::Protocol;
 use styra_server::journal::{self, Journal};
 use styra_server::protocol::{
     BranchCheckout, BranchHistory, CompletionState, InteractionActivity, InteractionActivityReason,
-    WorktreeCleanup,
+    LaunchPolicy, WorktreeCleanup,
 };
 use styra_server::worktree::Checkout;
 
@@ -135,11 +135,21 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     let source_head = git(&source_checkout, &["rev-parse", "HEAD"]);
     assert_ne!(source_head, git(&host, &["rev-parse", "HEAD"]));
     journal::store_session_checkout(&source_path, &Checkout::at(source_checkout.clone())).unwrap();
+    let launch = LaunchPolicy {
+        writable_workspace: Some(false),
+        ..LaunchPolicy::default()
+    };
+    journal::store_session_launch(&source_path, &launch).unwrap();
 
     let client = ensure_server(root.join("styra.sock")).expect("the daemon should start");
     let branched = client
         .branch_session(&source_id, None, BranchHistory::ThroughSelected, None)
         .expect("branching a stored Session");
+    assert_eq!(
+        journal::read_session_launch(&branched.path).unwrap(),
+        Some(launch),
+        "a branch keeps its source's launch policy"
+    );
 
     assert_eq!(branched.name.as_deref(), Some("Branch: picker"));
 
