@@ -1,3 +1,4 @@
+- Everything related to tasks and relationships between tasks/interactions is what should become Linka
 - Instead of using git worktrees, create limited bwrap sandboxes with host-visible overlays, instead?
 - Rename interaction branching to forks
 - Forking a session into a new interaction in new worktree, based on workspace base branch (or other choice)
