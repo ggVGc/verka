@@ -1,8 +1,16 @@
 = Visa =
-Project visualizer.
-When it exists, make agents provide edit plans as structured change suggestions in the Visa format, with annotations of every change.
-Essentially a visual diff on design rather than on code.
-This should let me keep design overview while skimming over implementation details.
+  Project visualizer.
+  When it exists, make agents provide edit plans as structured change suggestions in the Visa format, with annotations of every change.
+  Essentially a visual diff on design rather than on code.
+  This should let me keep design overview while skimming over implementation details.
+
+  Visa should be based on a standardized format for code description:
+    - High-level descriptions of modules, functions, and dependencies
+    - Descriptions/Annotations for each such node, kept as a separate store
+    - Annotation store should track identity of the source, so that staleness of documentation can be detected
+
+
+
 
 = A really minimal viable product =
   * Nodes themselves are stored in git. That way, edits to them is immutable.

@@ -1,3 +1,8 @@
+- Before implementation, make agent present changes in a structured format:
+  - Which modules and functions will be edited how and why.
+  - While files added, removed etc.
+  - Short motivations.
+  - Most likely share format with Visa.
 - Everything related to tasks and relationships between tasks/interactions is what should become Linka
 - Instead of using git worktrees, create limited bwrap sandboxes with host-visible overlays, instead?
 - Rename interaction branching to forks
