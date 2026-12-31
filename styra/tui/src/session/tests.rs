@@ -760,15 +760,13 @@ fn opening_the_same_directory_reuses_its_workspace_even_through_a_symlink() {
     impl styra_server::InProcessServer for WorkspaceServer {
         fn handle(&self, request: styra_protocol::Request) -> Result<styra_protocol::Response> {
             use styra_protocol::{Request, Response};
-            use styra_server::workspace;
+            let store = styra_store::Store::filesystem(&self.0);
             Ok(match request {
-                Request::ListWorkspaces => Response::Workspaces(workspace::list(&self.0)?),
-                Request::Workspace { id } => Response::Workspace(workspace::get(&self.0, &id)?),
-                Request::CreateWorkspace(request) => Response::WorkspaceCreated(workspace::create(
-                    &self.0,
-                    &request.host_path,
-                    request.name,
-                )?),
+                Request::ListWorkspaces => Response::Workspaces(store.list_workspaces()?),
+                Request::Workspace { id } => Response::Workspace(store.workspace(&id)?),
+                Request::CreateWorkspace(request) => Response::WorkspaceCreated(
+                    store.create_workspace(&request.host_path, request.name, None)?,
+                ),
                 _ => anyhow::bail!("unexpected request"),
             })
         }

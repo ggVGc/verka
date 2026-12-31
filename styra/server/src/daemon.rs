@@ -7,10 +7,9 @@
 use crate::client::{Client, InProcessServer};
 use crate::server::{serve, ServerState};
 use anyhow::{bail, Context, Result};
-use std::fs::{File, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
+
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::io::AsRawFd;
+
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -97,8 +96,8 @@ pub fn run(config: ServerConfig) -> Result<()> {
 pub fn in_process() -> Result<Client> {
     let store = crate::paths::default_standalone_store()?;
     ensure_private_directory(&store)?;
-    let lock = lock_standalone_store(&store)?;
-    Ok(in_process_client(ServerState::in_process(store, lock)))
+    let store = styra_store::Store::standalone(&store)?;
+    Ok(in_process_client(ServerState::in_process(store)))
 }
 
 pub(crate) fn in_process_client(state: ServerState) -> Client {
@@ -129,37 +128,6 @@ impl InProcessServer for InProcessState {
         drop(state);
         Ok(())
     }
-}
-
-const STANDALONE_LOCK_FILE: &str = "standalone.lock";
-
-/// Take exclusive ownership of the standalone store for this process. The
-/// returned file keeps the advisory lock until the in-process server drops.
-fn lock_standalone_store(store: &Path) -> Result<File> {
-    let path = store.join(STANDALONE_LOCK_FILE);
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(&path)
-        .with_context(|| format!("opening standalone lock {}", path.display()))?;
-    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if result == -1 {
-        let error = std::io::Error::last_os_error();
-        if error
-            .raw_os_error()
-            .is_some_and(|code| code == libc::EWOULDBLOCK || code == libc::EAGAIN)
-        {
-            bail!(
-                "another Styra standalone process is already using {}",
-                store.display()
-            );
-        }
-        return Err(error).with_context(|| format!("locking standalone store {}", store.display()));
-    }
-    Ok(file)
 }
 
 fn bind_socket(path: &Path, private_parent: bool) -> Result<UnixListener> {

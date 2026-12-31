@@ -2,19 +2,7 @@
 use super::*;
 use crate::protocol::RebaseStatus;
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Retarget {
-    branch: String,
-    upstream: String,
-}
-
-fn store_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
-    let temporary = path.with_file_name(format!(".rebase-{}.json", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, serde_json::to_vec(value)?)?;
-    std::fs::rename(temporary, path)?;
-    Ok(())
-}
-
+use styra_store::Retarget;
 /// The Sessions branched, directly or through other branches, from `id`.
 fn descendants<'a>(sessions: &'a [SessionSummary], id: &str) -> HashSet<&'a str> {
     let mut found = HashSet::new();
@@ -34,15 +22,10 @@ fn descendants<'a>(sessions: &'a [SessionSummary], id: &str) -> HashSet<&'a str>
     found
 }
 
-fn store_status(path: &Path, status: &RebaseStatus) -> Result<()> {
-    store_json(path, status)
-}
-
 impl ServerState {
     pub(super) fn rebase_status(&self, id: &str) -> Result<RebaseStatus> {
         let session = self.stored_summary(id)?;
-        let mut status: RebaseStatus =
-            serde_json::from_slice(&std::fs::read(session.path.join("rebase.json"))?)?;
+        let mut status: RebaseStatus = self.store().rebase_status(&session.path)?;
         let running = matches!(
             self.inner.automatic.applied(id),
             Some(AutomaticAction::Rebase | AutomaticAction::Retarget)
@@ -84,7 +67,7 @@ impl ServerState {
             self.integration_checkout(id)?
         };
         anyhow::ensure!(
-            journal::read_queued_messages(&session.path)?.is_empty(),
+            self.store().read_queued_messages(&session.path)?.is_empty(),
             "send or discard queued messages before rebasing"
         );
         if let Ok(interaction) = self.interaction(id) {
@@ -101,20 +84,21 @@ impl ServerState {
             );
         }
         if checkout.path.is_none() {
-            let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+            let workspace = self.store().workspace(&session.workspace_id)?;
             let worktrees = self
                 .workspace_worktrees(&workspace, true)?
                 .context("the repository is missing")?;
             checkout.path = Some(worktrees.restore(&checkout.branch)?);
-            journal::store_session_checkout(&session.path, &checkout)?;
+            self.store()
+                .store_session_checkout(&session.path, &checkout)?;
         }
         let path = checkout
             .path
             .as_deref()
             .context("the checkout is missing")?
             .to_path_buf();
-        let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
-        let sessions = journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
+        let workspace = self.store().workspace(&session.workspace_id)?;
+        let sessions = self.store().list_workspace_sessions(&workspace.id)?;
         // Branches of this interaction work on its behalf, so they may share
         // the checkout as long as none of them is in the middle of a turn.
         let descendants = descendants(&sessions, id);
@@ -136,7 +120,7 @@ impl ServerState {
                 );
             }
         }
-        let record = session.path.join("rebase.json");
+        let record = session.path.clone();
         let in_progress = self.inner.git.rebase_in_progress(&path)?;
         anyhow::ensure!(!(in_progress && (target.is_some() || restore.is_some())),
             "finish the current rebase before changing branches; retry the normal rebase action to continue");
@@ -156,7 +140,8 @@ impl ServerState {
                     branch != checkout.branch,
                     "the interaction is already on this branch"
                 );
-                journal::read_session_branch_history(&session.path)?
+                self.store()
+                    .read_session_branch_history(&session.path)?
                     .into_iter()
                     .rev()
                     .find(|saved| saved.branch == branch)
@@ -182,9 +167,9 @@ impl ServerState {
         let source_commit = if restored.is_some() {
             String::new()
         } else if in_progress {
-            let previous: RebaseStatus = serde_json::from_slice(&std::fs::read(&record).context(
+            let previous: RebaseStatus = self.store().rebase_status(&record).context(
                 "an unrelated rebase is in progress; finish it before rebasing this interaction",
-            )?)?;
+            )?;
             anyhow::ensure!(!previous.succeeded, "an unrelated rebase is in progress");
             previous.source_commit
         } else {
@@ -226,7 +211,7 @@ impl ServerState {
                     ),
                     branched_from: previous.branched_from.clone(),
                 };
-                let marker = session.path.join("retarget.json");
+
                 if let Some(restored) = &restored {
                     let commit = self
                         .inner
@@ -249,11 +234,11 @@ impl ServerState {
                         branch: next.branch.clone(),
                         upstream,
                     };
-                    store_json(&marker, &retarget)?;
+                    self.store().store_retarget(&session.path, &retarget)?;
                     next.branched_from.as_mut().unwrap().branch = Some(source.clone());
                     self.inner.git.create_branch(&path, &saved.branch, &head)?;
                 }
-                if let Err(error) = journal::store_retargeted_checkout(
+                if let Err(error) = self.store().store_retargeted_checkout(
                     &session.path,
                     &previous,
                     saved,
@@ -265,18 +250,18 @@ impl ServerState {
                             "could not restore the previous commit after a metadata write failed",
                         )?;
                     } else {
-                        let _ = std::fs::remove_file(&marker);
+                        let _ = self.store().clear_retarget(&session.path);
                     }
                     return Err(error);
                 }
-                if restored.is_some() && marker.exists() {
+                if restored.is_some() {
                     // A retarget left unfinished must not resume on restored contents.
-                    std::fs::remove_file(&marker)?;
+                    self.store().clear_retarget(&session.path)?;
                 }
                 checkout = next;
             }
             if restored.is_none() {
-                store_status(&record, &status)?;
+                self.store().store_rebase_status(&record, &status)?;
             }
             Ok(())
         })();
@@ -304,7 +289,7 @@ impl ServerState {
                 Ok(()) => format!("Rebase completed. New base: {}", status.source_commit),
                 Err(error) => format!("Rebase stopped: {error:#}; retry rebase to continue"),
             };
-            if let Err(error) = store_status(&record, &status) {
+            if let Err(error) = state.store().store_rebase_status(&record, &status) {
                 tracing::warn!(
                     session_id = id,
                     "could not persist rebase result: {error:#}"
@@ -334,7 +319,7 @@ impl ServerState {
             let source = status.source_commit.clone();
             self.resolve_rebase_conflicts_with_progress(id, &source, path, false, |output| {
                 status.output = output;
-                store_status(record, status)
+                self.store().store_rebase_status(record, status)
             })
         })
     }
@@ -354,14 +339,7 @@ impl ServerState {
         let directory = checkout.rewrite_directory(path);
         let rebased = {
             let _git = self.inner.integration_git.lock().unwrap();
-            let retarget_path = self.stored_summary(id)?.path.join("retarget.json");
-            let retarget = if retarget_path.exists() {
-                Some(serde_json::from_slice::<Retarget>(&std::fs::read(
-                    retarget_path,
-                )?)?)
-            } else {
-                None
-            };
+            let retarget = self.store().retarget(&self.stored_summary(id)?.path)?;
             if let Some(retarget) = retarget.filter(|retarget| retarget.branch == checkout.branch) {
                 self.inner
                     .git
@@ -374,11 +352,11 @@ impl ServerState {
             status.message =
                 "Conflicts found. Launching a conversation branch in the same worktree to resolve them…"
                     .into();
-            store_status(record, status)?;
+            self.store().store_rebase_status(record, status)?;
             resolve(id, path, status)?;
         }
         status.message = "Verifying the rebase and recording the new source commit…".into();
-        store_status(record, status)?;
+        self.store().store_rebase_status(record, status)?;
         let _git = self.inner.integration_git.lock().unwrap();
         anyhow::ensure!(
             !self.inner.git.rebase_in_progress(path)?,
@@ -404,11 +382,8 @@ impl ServerState {
             .context("the checkout has no source")?
             .commit = status.source_commit.clone();
         let session = self.stored_summary(id)?.path;
-        journal::store_rebased_checkout(&session, &checkout)?;
-        let marker = session.join("retarget.json");
-        if marker.exists() {
-            std::fs::remove_file(marker)?;
-        }
+        self.store().store_rebased_checkout(&session, &checkout)?;
+        self.store().clear_retarget(&session)?;
         Ok(())
     }
 }

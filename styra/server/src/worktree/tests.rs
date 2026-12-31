@@ -5,7 +5,7 @@ fn temporary_directory(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
         "styra-worktrees-{tag}-{}-{}",
         std::process::id(),
-        crate::journal::now_ms()
+        styra_store::now_ms()
     ))
 }
 
@@ -17,6 +17,7 @@ fn workspace(tag: &str) -> (PathBuf, Arc<FakeGit>, Worktrees) {
     let git = Arc::new(FakeGit::new());
     let repository = git.init(&root.join("checkout"));
     let worktrees = Worktrees::prepare(
+        styra_store::Store::filesystem(&root),
         git.clone(),
         repository,
         root.join("state/worktrees"),
@@ -349,6 +350,7 @@ fn project_in_repository(root: &Path) -> (PathBuf, Worktrees) {
     let system = crate::git::SystemGit::shared();
     let repository = system.discover(&host).unwrap().unwrap();
     let worktrees = Worktrees::prepare(
+        styra_store::Store::filesystem(&root),
         system,
         repository,
         root.join("worktrees"),

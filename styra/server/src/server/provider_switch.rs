@@ -144,9 +144,11 @@ impl Environment for ServerState {
     }
 
     fn native_location(&self, summary: &SessionSummary) -> Result<(String, PathBuf)> {
-        let native_id = journal::read_provider_session_id(&summary.path)?
+        let native_id = self
+            .store()
+            .read_provider_session_id(&summary.path)?
             .context("session has no stored provider session id")?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
+        let workspace = self.store().workspace(&summary.workspace_id)?;
         let mut checkout =
             self.session_checkout(&summary.path, &summary.workspace_id, &summary.id)?;
         let trees = self.launch_worktrees(&workspace, false, &mut checkout)?;
@@ -165,11 +167,8 @@ impl Environment for ServerState {
             Provider::Claude => Protocol::ClaudeJsonl,
             Provider::Codex => Protocol::CodexAppServer,
         };
-        let previous_protocol = journal::read_session_meta(&summary.path)?.protocol;
-        journal::prepare_provider_change(&summary.path, previous_protocol)?;
-        Journal::open(&summary.path)?
-            .record_provider_change(summary.selection.provider, selection)?;
-        journal::store_session_provider(&summary.path, selection, protocol, native_id)?;
+        self.store()
+            .store_session_provider(&summary.path, selection, protocol, native_id)?;
         if let Ok(previous) = self.interaction(&summary.id) {
             *previous
                 .selection

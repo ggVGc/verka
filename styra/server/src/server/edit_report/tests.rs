@@ -236,7 +236,12 @@ fn files_described_again_replace_only_their_own_descriptions() {
 #[test]
 fn a_report_is_kept_with_the_session_until_replaced() {
     let session = tempfile::tempdir().unwrap();
-    assert_eq!(read(session.path()).unwrap(), None);
+    assert_eq!(
+        Store::filesystem(session.path())
+            .edit_report(session.path())
+            .unwrap(),
+        None
+    );
     let mut report = EditReport {
         generated_at_ms: 1,
         base: "4bf5c35d".into(),
@@ -248,11 +253,26 @@ fn a_report_is_kept_with_the_session_until_replaced() {
         requested: 2,
         failures: vec!["the errand timed out".into()],
     };
-    store(session.path(), &report).unwrap();
-    assert_eq!(read(session.path()).unwrap().as_ref(), Some(&report));
+    Store::filesystem(session.path())
+        .store_edit_report(session.path(), &report)
+        .unwrap();
+    assert_eq!(
+        Store::filesystem(session.path())
+            .edit_report(session.path())
+            .unwrap()
+            .as_ref(),
+        Some(&report)
+    );
     report.files.clear();
-    store(session.path(), &report).unwrap();
-    assert_eq!(read(session.path()).unwrap(), Some(report));
+    Store::filesystem(session.path())
+        .store_edit_report(session.path(), &report)
+        .unwrap();
+    assert_eq!(
+        Store::filesystem(session.path())
+            .edit_report(session.path())
+            .unwrap(),
+        Some(report)
+    );
     let left: Vec<_> = std::fs::read_dir(session.path()).unwrap().collect();
     assert_eq!(left.len(), 1, "no temporary file is left behind");
 }

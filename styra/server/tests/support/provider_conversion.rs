@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
+use styra_store::Store;
 
 use styra_server::agent::{MessageFormat, Profile, Provider, Selection};
 use styra_server::event::Protocol;
-use styra_server::journal::{self, Journal};
 
 /// One Claude conversation, in Claude Code's own on-disk transcript shape.
 const CLAUDE_TRANSCRIPT: &str = concat!(
@@ -29,6 +29,7 @@ pub fn scratch() -> PathBuf {
 /// an agent: a conversion reads the stored history and the provider's own
 /// file, and neither needs a live process to exist.
 pub fn stored_claude_session(store: &Path, workspace_id: &str, home: &Path) -> (String, PathBuf) {
+    let storage = Store::filesystem(&store);
     let selection = Selection::new(Provider::Claude);
     let profile = Profile {
         name: "claude".into(),
@@ -40,14 +41,9 @@ pub fn stored_claude_session(store: &Path, workspace_id: &str, home: &Path) -> (
         message_format: MessageFormat::ClaudeStreamJson,
         single_turn: false,
     };
-    let (mut journal, id) = Journal::create_in_workspace(
-        store,
-        workspace_id,
-        &profile,
-        &selection,
-        Some("review".into()),
-    )
-    .unwrap();
+    let (mut journal, id) = storage
+        .create_session(workspace_id, &profile, &selection, Some("review".into()))
+        .unwrap();
     journal
         .record_user_message("why is the checkout failing?")
         .unwrap();
@@ -56,7 +52,9 @@ pub fn stored_claude_session(store: &Path, workspace_id: &str, home: &Path) -> (
     drop(journal);
 
     let native_id = "conversion-source";
-    journal::store_provider_session_id(&session_path, native_id).unwrap();
+    storage
+        .store_provider_session_id(&session_path, native_id)
+        .unwrap();
     let native = home.join(".claude/projects/-project");
     std::fs::create_dir_all(&native).unwrap();
     std::fs::write(native.join(format!("{native_id}.jsonl")), CLAUDE_TRANSCRIPT).unwrap();

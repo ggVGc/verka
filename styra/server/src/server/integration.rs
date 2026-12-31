@@ -1,29 +1,7 @@
 //! Server-owned rebase, conflict resolution, squash commit and cleanup.
 use super::*;
 
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Progress {
-    message: String,
-    commit: Option<String>,
-    #[serde(default)]
-    temporary_source: Option<PathBuf>,
-    #[serde(default)]
-    result: Option<crate::protocol::IntegrationResult>,
-    #[serde(default)]
-    branch_commit: Option<String>,
-    /// The branch `commit` landed on, for listings to name — see
-    /// `journal::read_session_integration`.
-    #[serde(default)]
-    branch: Option<String>,
-}
-
-fn store_progress(path: &Path, progress: &Progress) -> Result<()> {
-    let temporary = path.with_file_name(format!(".integration-{}.json", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, serde_json::to_vec(progress)?)?;
-    std::fs::rename(&temporary, path)?;
-    Ok(())
-}
-
+use styra_store::IntegrationProgress as Progress;
 impl ServerState {
     /// Resolve both recorded checkouts and worktrees reached by the agent.
     fn completion_checkout(
@@ -43,8 +21,7 @@ impl ServerState {
                     .common_dir
                     .parent()
                     .context("the repository has no main checkout")?;
-                let workspace =
-                    crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+                let workspace = self.store().workspace(&session.workspace_id)?;
                 let workspace_root = self
                     .inner
                     .git
@@ -75,12 +52,12 @@ impl ServerState {
     /// verifying its squash commit and removing the checkout.
     pub(super) fn ensure_checkout_integrated(&self, id: &str) -> Result<()> {
         let session = self.stored_summary(id)?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+        let workspace = self.store().workspace(&session.workspace_id)?;
         let Some(checkout) = self.completion_checkout(&session)? else {
             return Ok(());
         };
         if let Some(path) = &checkout.path {
-            for other in journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)? {
+            for other in self.store().list_workspace_sessions(&workspace.id)? {
                 if other.id == id || other.completed != CompletionState::Active {
                     continue;
                 }
@@ -153,9 +130,7 @@ impl ServerState {
             }
             // Squash integration does not make the interaction's commits
             // ancestors of the source. Verify the recorded squash instead.
-            let record = session.path.join(journal::INTEGRATION_FILE);
-            if record.exists() {
-                let progress: Progress = serde_json::from_slice(&std::fs::read(record)?)?;
+            if let Some(progress) = self.store().integration_progress(&session.path)? {
                 if progress.branch_commit.as_ref() == Some(&head) {
                     if let Some(commit) = &progress.commit {
                         if self.inner.git.is_ancestor(repository, commit, source)? {
@@ -176,11 +151,10 @@ impl ServerState {
             return Ok(None);
         }
         let session = self.stored_summary(id)?;
-        let record = session.path.join(journal::INTEGRATION_FILE);
-        if !record.exists() {
-            anyhow::bail!("integration has not been started");
-        }
-        let progress: Progress = serde_json::from_slice(&std::fs::read(record)?)?;
+        let progress = self
+            .store()
+            .integration_progress(&session.path)?
+            .context("integration has not been started")?;
         Ok(Some(progress.result.unwrap_or_else(|| {
             let completed = matches!(
                 session.completed,
@@ -230,9 +204,7 @@ impl ServerState {
                 .and_then(|checkout| checkout.path);
             match directory {
                 Some(directory) => directory,
-                None => {
-                    crate::workspace::get(&self.inner.store_root, &session.workspace_id)?.host_path
-                }
+                None => self.store().workspace(&session.workspace_id)?.host_path,
             }
         };
         if !directory.exists() {
@@ -318,8 +290,9 @@ impl ServerState {
     }
 
     fn ensure_branches_closed(&self, session: &SessionSummary) -> Result<()> {
-        let sessions =
-            journal::list_workspace_sessions(&self.inner.store_root, &session.workspace_id)?;
+        let sessions = self
+            .store()
+            .list_workspace_sessions(&session.workspace_id)?;
         let mut children: HashMap<&str, Vec<&SessionSummary>> = HashMap::new();
         for branch in &sessions {
             if let Some(origin) = &branch.origin {
@@ -351,23 +324,16 @@ impl ServerState {
         anyhow::ensure!(!message.trim().is_empty(), "enter a squash commit message");
         let (session, checkout, source) = self.integration_checkout(id)?;
         self.ensure_branches_closed(&session)?;
-        let record = session.path.join(journal::INTEGRATION_FILE);
+        let record = session.path.clone();
         anyhow::ensure!(
-            journal::read_queued_messages(&session.path)?.is_empty(),
+            self.store().read_queued_messages(&session.path)?.is_empty(),
             "send or discard queued messages before integrating"
         );
-        let mut prior = if record.exists() {
-            Some(serde_json::from_slice::<Progress>(&std::fs::read(
-                &record,
-            )?)?)
-        } else {
-            None
-        };
+        let mut prior = self.store().integration_progress(&record)?;
         if let Some(progress) = &prior {
             if progress.commit.is_some() && progress.branch_commit.is_some() {
                 let repository = checkout.path.as_deref().unwrap_or(&session.path);
-                let workspace =
-                    crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+                let workspace = self.store().workspace(&session.workspace_id)?;
                 let repository = if checkout.path.is_some() {
                     repository
                 } else {
@@ -462,7 +428,8 @@ impl ServerState {
             if progress.commit.is_none() {
                 progress.message = message.into();
             }
-            store_progress(&record, &progress)?;
+            self.store()
+                .store_integration_progress(&record, &progress)?;
             Ok(progress)
         })();
         let progress = match stored {
@@ -485,11 +452,9 @@ impl ServerState {
                     }
                 },
             };
-            if let Ok(bytes) = std::fs::read(&record) {
-                if let Ok(mut progress) = serde_json::from_slice::<Progress>(&bytes) {
-                    progress.result = Some(outcome.clone());
-                    let _ = store_progress(&record, &progress);
-                }
+            if let Ok(Some(mut progress)) = state.store().integration_progress(&record) {
+                progress.result = Some(outcome.clone());
+                let _ = state.store().store_integration_progress(&record, &progress);
             }
             if let Ok(interaction) = state.interaction(&id) {
                 let log = match result {
@@ -508,7 +473,7 @@ impl ServerState {
     fn run_integration(&self, id: &str, mut progress: Progress) -> Result<()> {
         let (session, checkout, source) = self.integration_checkout(id)?;
         self.ensure_branches_closed(&session)?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+        let workspace = self.store().workspace(&session.workspace_id)?;
         if progress.commit.is_some() && checkout.path.is_none() {
             return self.set_session_completion(id, CompletionState::Sealed);
         }
@@ -516,7 +481,7 @@ impl ServerState {
             .path
             .as_deref()
             .context("the checkout has already been removed")?;
-        let sessions = journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
+        let sessions = self.store().list_workspace_sessions(&workspace.id)?;
         anyhow::ensure!(
             !self
                 .checkouts_in_use(&sessions, &workspace.id)?
@@ -557,7 +522,8 @@ impl ServerState {
             let target = target.unwrap_or_else(|| session.path.join("integration-source"));
             if temporary {
                 progress.temporary_source = Some(target.clone());
-                store_progress(&session.path.join(journal::INTEGRATION_FILE), &progress)?;
+                self.store()
+                    .store_integration_progress(&session.path, &progress)?;
                 self.inner.git.add_worktree(path, &source, &target)?;
             }
             tracing::info!(session_id = id, source_branch = %source,
@@ -575,7 +541,8 @@ impl ServerState {
                 progress.commit = Some(commit.clone());
                 progress.branch = Some(source.clone());
                 progress.branch_commit = self.inner.git.commit(path, &checkout.branch)?;
-                store_progress(&session.path.join(journal::INTEGRATION_FILE), &progress)?;
+                self.store()
+                    .store_integration_progress(&session.path, &progress)?;
             }
             merged?;
         }
@@ -604,7 +571,7 @@ impl ServerState {
                 .is_ancestor(repository, progress.commit.as_deref().unwrap(), &source)?,
             "the source no longer contains the integration commit"
         );
-        let sessions = journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
+        let sessions = self.store().list_workspace_sessions(&workspace.id)?;
         anyhow::ensure!(
             !self
                 .checkouts_in_use(&sessions, &workspace.id)?
@@ -621,7 +588,7 @@ impl ServerState {
         if path.exists() {
             worktrees.remove(path)?;
         }
-        journal::clear_session_worktree(&session.path)?;
+        self.store().clear_session_worktree(&session.path)?;
         self.set_session_completion(id, CompletionState::Sealed)
     }
 
@@ -739,7 +706,8 @@ impl ServerState {
         let resolution = (|| {
             // The resolver continues Git's rebase itself. Disable automatic
             // commits before launch, including on failure or later resume.
-            journal::store_session_auto_commit(&branch.path, false)?;
+            self.store()
+                .store_session_auto_commit(&branch.path, false)?;
             resolve(&branch)
         })();
         self.set_session_completion(

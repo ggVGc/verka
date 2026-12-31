@@ -1,11 +1,10 @@
 //! Styra's Unix-socket server and server-owned interaction manager.
 
-use crate::actions::{ActionLog, Scope};
+use crate::actions::Scope;
 use crate::agent::{MountSpec, SandboxLayout, Selection};
 use crate::interaction::{
     capture_driva_options, Interaction, InteractionSpec, ResolvedTemplate, SandboxBroker,
 };
-use crate::journal::{self, Journal};
 use crate::naming::Topic;
 use crate::protocol::{Action, ActionOrigin, ActionStatus};
 use crate::protocol::{
@@ -32,6 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use styra_store::Journal;
+use styra_store::{ActionLog, Store};
 
 /// Stands in for the session id in a planned launch: the directories it names
 /// — the broker's control directory, the interaction's worktree — are only
@@ -65,7 +66,7 @@ mod provider_switch;
 mod rebase;
 
 struct ServerInner {
-    store_root: PathBuf,
+    store: Store,
     /// How this server asks Git about the operator's checkouts. A real server
     /// spawns `git`; a test builds the same server around an in-memory Git and
     /// so exercises every launch path without a repository on disk.
@@ -78,14 +79,11 @@ struct ServerInner {
     socket: Option<PathBuf>,
     /// Where per-session broker control directories are staged. Beside the
     /// socket when there is one, since that is already a private per-user
-    /// runtime directory; see [`ServerState::with_socket`] for the standalone
+    /// runtime directory; see [`ServerState::with_backends`] for the standalone
     /// server's equivalent.
     control_root: PathBuf,
     interactions: Mutex<HashMap<String, Arc<ManagedInteraction>>>,
     actions: Arc<ActionLog>,
-    /// Holds the standalone store's advisory lock for this server's lifetime.
-    /// Socket servers have no lock here.
-    _standalone_lock: Option<std::fs::File>,
     /// Workspace metadata is one JSON document. Serialize read-modify-write
     /// launch edits so concurrent clients cannot overwrite each other's
     /// templates or mounts with stale intermediate documents.
@@ -100,11 +98,11 @@ struct ServerInner {
     /// than per-interaction because the quota is the account's, so a reading
     /// taken on one session is what every other session is also spending, and
     /// kept in the store so a restart reopens knowing where each window stood.
-    quota: Arc<crate::quota::QuotaLog>,
+    quota: Arc<styra_store::QuotaLog>,
     /// The open-Interaction list, mirrored into the store so a restart lists
     /// the conversations the operator never closed rather than starting empty.
-    /// Holds the rows a previous run left; see [`crate::roster`].
-    roster: crate::roster::Roster,
+    /// Holds the rows a previous run left; see [`styra_store::Roster`].
+    roster: styra_store::Roster,
     /// The operator's Styra user config, read at each launch for the
     /// environment every sandbox gets. `None` for a test server, which must
     /// not pick up whatever the developer running it has configured.
@@ -248,7 +246,7 @@ impl GoneIdle {
         // finds the commit already in its stream.
         if let Some(interaction) = self.interaction.upgrade() {
             interaction.commit_turn();
-            interaction.snapshot(journal::SnapshotMoment::TurnEnded);
+            interaction.snapshot(styra_store::SnapshotMoment::TurnEnded);
         }
     }
 
@@ -413,25 +411,26 @@ impl WorkingTree {
     /// ended — which already records what the agent is about to be handed.
     fn snapshot(
         &self,
+        store: &Store,
         session_path: &Path,
-        moment: journal::SnapshotMoment,
+        moment: styra_store::SnapshotMoment,
         turn: u64,
-    ) -> Result<Option<journal::Snapshot>> {
+    ) -> Result<Option<styra_store::Snapshot>> {
         let _snapshotting = self.snapshotting.lock().expect("snapshot lock poisoned");
         let Some(state) = checkout_now(self.git.as_ref(), &self.checkout())? else {
             return Ok(None);
         };
-        let state = journal::SnapshotState {
+        let state = styra_store::SnapshotState {
             moment,
             turn: Some(turn),
             ..state
         };
-        if moment == journal::SnapshotMoment::BeforeMessage
-            && journal::unchanged_since_last_snapshot(session_path, &state)?
+        if moment == styra_store::SnapshotMoment::BeforeMessage
+            && store.unchanged_since_last_snapshot(session_path, &state)?
         {
             return Ok(None);
         }
-        journal::append_snapshot(session_path, state).map(Some)
+        store.append_snapshot(session_path, state).map(Some)
     }
 
     /// Ask Git where the work is happening, and only that.
@@ -487,22 +486,23 @@ impl WorkingTree {
 /// Git is asked in the checkout the turn ended in, which is where both trees'
 /// objects are: a turn moving between repositories is not one this can diff.
 fn snapshot_turn_diff(
+    store: &Store,
     git: &dyn crate::git::Git,
     session_path: &Path,
     turn: u64,
 ) -> Result<Option<TurnDiff>> {
-    let Some(snapshots) = journal::turn_snapshots(session_path, turn)? else {
+    let Some(snapshots) = store.turn_snapshots(session_path, turn)? else {
         return Ok(None);
     };
     let (checkout, from, to, ended) = match &snapshots {
-        journal::TurnSnapshots::Ended(start, end) => (
+        styra_store::TurnSnapshots::Ended(start, end) => (
             &end.checkout,
-            snapshot_tree(git, session_path, start)?,
-            snapshot_tree(git, session_path, end)?,
+            snapshot_tree(store, git, session_path, start)?,
+            snapshot_tree(store, git, session_path, end)?,
             true,
         ),
         // Read as a snapshot would be taken now, without recording one.
-        journal::TurnSnapshots::Running(last) => {
+        styra_store::TurnSnapshots::Running(last) => {
             let state = checkout_now(git, &last.checkout)?.with_context(|| {
                 format!("{} is no longer in a Git checkout", last.checkout.display())
             })?;
@@ -515,7 +515,7 @@ fn snapshot_turn_diff(
                 .context("reading the checkout as it is now")?;
             (
                 &last.checkout,
-                snapshot_tree(git, session_path, last)?,
+                snapshot_tree(store, git, session_path, last)?,
                 now,
                 false,
             )
@@ -527,23 +527,12 @@ fn snapshot_turn_diff(
 
 /// Rebuild a durable snapshot without changing the checkout or its index.
 fn snapshot_tree(
+    store: &Store,
     git: &dyn crate::git::Git,
     session_path: &Path,
-    snapshot: &journal::Snapshot,
+    snapshot: &styra_store::Snapshot,
 ) -> Result<String> {
-    let directory = if session_path.is_dir() {
-        session_path
-    } else {
-        session_path.parent().unwrap_or(session_path)
-    };
-    let diff = snapshot
-        .diff
-        .as_ref()
-        .map(|relative| {
-            let path = directory.join(relative);
-            std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
-        })
-        .transpose()?;
+    let diff = store.snapshot_diff(session_path, snapshot)?;
     git.snapshot_tree(
         &snapshot.checkout,
         snapshot.commit.as_deref(),
@@ -552,32 +541,39 @@ fn snapshot_tree(
     .with_context(|| format!("rebuilding snapshot {}", snapshot.sequence))
 }
 
-fn snapshot_base(git: &dyn crate::git::Git, session_path: &Path) -> Result<Option<String>> {
-    journal::read_snapshots(session_path)?
+fn snapshot_base(
+    store: &Store,
+    git: &dyn crate::git::Git,
+    session_path: &Path,
+) -> Result<Option<String>> {
+    store
+        .read_snapshots(session_path)?
         .first()
-        .map(|snapshot| snapshot_tree(git, session_path, snapshot))
+        .map(|snapshot| snapshot_tree(store, git, session_path, snapshot))
         .transpose()
 }
 
 /// Record the initial checkout before the provider can change it. Existing
 /// Sessions keep their original baseline when resumed.
 fn ensure_initial_snapshot(
+    store: &Store,
     git: &dyn crate::git::Git,
     session_path: &Path,
     checkout: &Path,
     protocol: crate::event::Protocol,
 ) -> Result<()> {
-    if journal::read_snapshots(session_path)?.is_empty() {
+    if store.read_snapshots(session_path)?.is_empty() {
         if let Some(state) = checkout_now(git, checkout)? {
-            let turn = journal::replay(session_path, protocol)?
+            let turn = store
+                .replay(session_path, protocol)?
                 .iter()
                 .filter(|event| matches!(event, crate::event::AgentEvent::UserMessage { .. }))
                 .count() as u64
                 + 1;
-            journal::append_snapshot(
+            store.append_snapshot(
                 session_path,
-                journal::SnapshotState {
-                    moment: journal::SnapshotMoment::BeforeMessage,
+                styra_store::SnapshotState {
+                    moment: styra_store::SnapshotMoment::BeforeMessage,
                     turn: Some(turn),
                     ..state
                 },
@@ -593,7 +589,7 @@ fn ensure_initial_snapshot(
 fn checkout_now(
     git: &dyn crate::git::Git,
     checkout: &Path,
-) -> Result<Option<journal::SnapshotState>> {
+) -> Result<Option<styra_store::SnapshotState>> {
     let Some(state) = checkout_state(git, checkout) else {
         return Ok(None);
     };
@@ -603,8 +599,8 @@ fn checkout_now(
     } else {
         None
     };
-    Ok(Some(journal::SnapshotState {
-        moment: journal::SnapshotMoment::TurnEnded,
+    Ok(Some(styra_store::SnapshotState {
+        moment: styra_store::SnapshotMoment::TurnEnded,
         turn: None,
         checkout: checkout.to_path_buf(),
         branch: state.branch,
@@ -669,7 +665,7 @@ impl CurrentActivity {
             state: Mutex::new(ActivityState {
                 activity: InteractionActivity::Pending,
                 reason: None,
-                since_ms: journal::now_ms(),
+                since_ms: styra_store::now_ms(),
             }),
         }
     }
@@ -700,7 +696,7 @@ impl CurrentActivity {
             return;
         }
         if state.activity != next {
-            state.since_ms = journal::now_ms();
+            state.since_ms = styra_store::now_ms();
             state.activity = next;
         }
         state.reason = reason;
@@ -729,7 +725,7 @@ impl CurrentActivity {
             .lock()
             .expect("interaction activity lock poisoned");
         if state.activity != InteractionActivity::Stopped {
-            state.since_ms = journal::now_ms();
+            state.since_ms = styra_store::now_ms();
             state.activity = InteractionActivity::Stopped;
         }
         if !state
@@ -758,7 +754,7 @@ impl CurrentActivity {
             return false;
         }
         if state.activity != next {
-            state.since_ms = journal::now_ms();
+            state.since_ms = styra_store::now_ms();
             state.activity = next;
         }
         state.reason = reason;
@@ -767,6 +763,7 @@ impl CurrentActivity {
 }
 
 struct ManagedInteraction {
+    store: Store,
     interaction: Interaction,
     updates: Arc<Mutex<Vec<SequencedUpdate>>>,
     activity: Arc<CurrentActivity>,
@@ -862,7 +859,7 @@ struct HeldBack {
 /// nothing a Claude week is holding.
 fn reset_releases(
     refused_by: &crate::protocol::QuotaEvent,
-    reset: &crate::quota::WindowReset,
+    reset: &styra_store::WindowReset,
 ) -> bool {
     refused_by.provider == reset.provider && refused_by.window == reset.window
 }
@@ -1011,7 +1008,9 @@ impl ManagedInteraction {
         if *selection != previous {
             // Failure to update the durable mirror must not hide the live
             // interaction's resolved selection from a connected client.
-            let _ = journal::store_session_selection(&self.session_path, &selection);
+            let _ = self
+                .store
+                .store_session_selection(&self.session_path, &selection);
         }
     }
 
@@ -1028,7 +1027,7 @@ impl ManagedInteraction {
     }
 
     /// The Session's completion as stored, before its branches are taken
-    /// into account — see [`journal::Lineage`].
+    /// into account — see [`styra_store::Lineage`].
     fn completed(&self) -> CompletionState {
         *self.completed.lock().expect("completion lock poisoned")
     }
@@ -1036,7 +1035,10 @@ impl ManagedInteraction {
     fn summary(&self) -> InteractionSummary {
         // The Session's own record, read once for everything this summary
         // takes from it.
-        let stored = journal::session_summary_at(&self.session_path, &self.workspace_id).ok();
+        let stored = self
+            .store
+            .session_summary_at(&self.session_path, &self.workspace_id)
+            .ok();
         let state = self.activity.get();
         let activity = state.activity;
         InteractionSummary {
@@ -1057,7 +1059,9 @@ impl ManagedInteraction {
             // operator cannot act on a checkout the agent is still writing to.
             uncommitted_changes: activity == InteractionActivity::Pending
                 && self.working_tree.uncommitted(),
-            expected_branch: journal::read_session_checkout(&self.session_path)
+            expected_branch: self
+                .store
+                .read_session_checkout(&self.session_path)
                 .ok()
                 .flatten()
                 .map(|checkout| checkout.branch),
@@ -1085,7 +1089,7 @@ impl ManagedInteraction {
     }
 
     /// This interaction as the roster mirrors it.
-    fn roster_row(&self) -> crate::roster::Row {
+    fn roster_row(&self) -> styra_store::RosterRow {
         (
             self.session_path.clone(),
             self.summary(),
@@ -1107,7 +1111,7 @@ impl ManagedInteraction {
     /// Note that an operator has turned to this interaction just now.
     fn note_interacted(&self) {
         self.interacted_at_ms
-            .store(journal::now_ms(), Ordering::Release);
+            .store(styra_store::now_ms(), Ordering::Release);
     }
 
     fn mark_idle_seen(&self) {
@@ -1121,7 +1125,8 @@ impl ManagedInteraction {
     /// the ordinary case rather than an edge: the operator finds out that a
     /// limit stopped their work by seeing it stopped.
     fn set_auto_retry(&self, enabled: bool) -> Result<()> {
-        journal::store_session_auto_retry(&self.session_path, enabled)?;
+        self.store
+            .store_session_auto_retry(&self.session_path, enabled)?;
         self.auto_retry.store(enabled, Ordering::Release);
         Ok(())
     }
@@ -1129,7 +1134,8 @@ impl ManagedInteraction {
     /// Commit each turn's work as the interaction goes idle, or stop doing so,
     /// and record it where a resumed interaction will read it back.
     fn set_auto_commit(&self, enabled: bool) -> Result<()> {
-        journal::store_session_auto_commit(&self.session_path, enabled)?;
+        self.store
+            .store_session_auto_commit(&self.session_path, enabled)?;
         self.auto_commit.store(enabled, Ordering::Release);
         Ok(())
     }
@@ -1142,15 +1148,18 @@ impl ManagedInteraction {
     /// working in the checkout, say — so the state the agent was handed is
     /// always on record. A snapshot that cannot be taken holds nothing back;
     /// it says so in the interaction's own stream.
-    fn snapshot(&self, moment: journal::SnapshotMoment) {
+    fn snapshot(&self, moment: styra_store::SnapshotMoment) {
         // Before a message, the turn it starts; as a turn ends, the one whose
         // message is the latest.
         let turn =
-            self.operator_turns() + u64::from(moment == journal::SnapshotMoment::BeforeMessage);
-        if let Err(error) = self.working_tree.snapshot(&self.session_path, moment, turn) {
+            self.operator_turns() + u64::from(moment == styra_store::SnapshotMoment::BeforeMessage);
+        if let Err(error) =
+            self.working_tree
+                .snapshot(&self.store, &self.session_path, moment, turn)
+        {
             let when = match moment {
-                journal::SnapshotMoment::BeforeMessage => "before this turn",
-                journal::SnapshotMoment::TurnEnded => "as this turn ended",
+                styra_store::SnapshotMoment::BeforeMessage => "before this turn",
+                styra_store::SnapshotMoment::TurnEnded => "as this turn ended",
             };
             self.push_update(InteractionUpdate::Log(LogEntry::warn(format!(
                 "could not snapshot the checkout {when}: {error:#}"
@@ -1536,7 +1545,8 @@ impl ManagedInteraction {
             anyhow::bail!("Claude Code fixes reasoning effort for the life of a session");
         }
         self.interaction.set_selection(&selection, &current)?;
-        journal::store_session_selection(&self.session_path, &selection)?;
+        self.store
+            .store_session_selection(&self.session_path, &selection)?;
         *current = selection;
         Ok(())
     }
@@ -1567,13 +1577,9 @@ impl ManagedInteraction {
     /// which keeps it after this Interaction closes so the Workspace holds its
     /// place in the live list.
     fn note_user_message(&self) {
-        let at_ms = journal::now_ms();
+        let at_ms = styra_store::now_ms();
         self.last_user_message_at_ms.store(at_ms, Ordering::Release);
-        // The Session lives at `<workspace>/sessions/<id>`.
-        let Some(workspace) = self.session_path.parent().and_then(Path::parent) else {
-            return;
-        };
-        if let Err(error) = crate::workspace::record_interaction(workspace, at_ms) {
+        if let Err(error) = self.store.record_interaction(&self.workspace_id, at_ms) {
             eprintln!(
                 "styra-server: recording Workspace interaction time for {}: {error:#}",
                 self.interaction.session_id()
@@ -1588,7 +1594,7 @@ impl ManagedInteraction {
                 self.interaction.session_id()
             );
         }
-        self.snapshot(journal::SnapshotMoment::BeforeMessage);
+        self.snapshot(styra_store::SnapshotMoment::BeforeMessage);
         self.interaction.send(text)?;
         self.note_user_message();
         Ok(())
@@ -1606,12 +1612,13 @@ impl ManagedInteraction {
         }
         let text = match message.contract {
             Some(contract) => {
-                journal::store_session_contract(&self.session_path, contract)?;
+                self.store
+                    .store_session_contract(&self.session_path, contract)?;
                 crate::contract::frame(&message.text, contract)
             }
             None => message.text,
         };
-        self.snapshot(journal::SnapshotMoment::BeforeMessage);
+        self.snapshot(styra_store::SnapshotMoment::BeforeMessage);
         self.interaction
             .send_with_selection(&text, Some(&self.selection()))?;
         self.note_user_message();
@@ -1644,7 +1651,8 @@ impl ManagedInteraction {
             self.kill()
                 .with_context(|| format!("the session was not marked {completed:?}"))?;
         }
-        journal::store_session_completed(&self.session_path, completed)?;
+        self.store
+            .store_session_completed(&self.session_path, completed)?;
         *self.completed.lock().expect("completion lock poisoned") = completed;
         Ok(())
     }
@@ -1662,7 +1670,8 @@ impl ManagedInteraction {
 
     fn persist_queue(&self, queue: &std::collections::VecDeque<QueuedMessage>) -> Result<()> {
         let messages: Vec<QueuedMessage> = queue.iter().cloned().collect();
-        journal::write_queued_messages(&self.session_path, &messages)
+        self.store
+            .write_queued_messages(&self.session_path, &messages)
     }
 
     /// Queue a message as it was composed, contract and all: it is sent later
@@ -1742,9 +1751,10 @@ impl ServerState {
             return Ok(None);
         };
         crate::worktree::Worktrees::prepare(
+            self.store().clone(),
             self.inner.git.clone(),
             repository,
-            crate::workspace::worktrees_dir(&self.inner.store_root, &workspace.id),
+            self.store().worktrees_dir(&workspace.id),
             &workspace.host_path,
         )
         .map(Some)
@@ -1786,18 +1796,8 @@ impl ServerState {
         workspace_id: &str,
         id: &str,
     ) -> Result<Option<crate::worktree::Checkout>> {
-        if let Some(stored) = journal::read_session_checkout(session_path)? {
-            return Ok(Some(stored));
-        }
-        let Some(path) = crate::worktree::existing_checkout(
-            &crate::workspace::worktrees_dir(&self.inner.store_root, workspace_id),
-            id,
-        ) else {
-            return Ok(None);
-        };
-        let checkout = crate::worktree::Checkout::at(path);
-        journal::store_session_checkout(session_path, &checkout)?;
-        Ok(Some(checkout))
+        self.store()
+            .session_checkout(session_path, workspace_id, id)
     }
 
     /// Where the interaction currently works, or where its journal left it.
@@ -1814,8 +1814,10 @@ impl ServerState {
             return Ok(None);
         }
         let (host, sandbox) = self.stored_workspace_mount(summary)?;
-        let meta = journal::read_session_meta(&summary.path)?;
-        let reported = journal::last_reported_cwd(&summary.path, meta.protocol)?;
+        let meta = self.store().read_session_meta(&summary.path)?;
+        let reported = self
+            .store()
+            .last_reported_cwd(&summary.path, meta.protocol)?;
         Ok(Some(
             replayed_host_working_directory(
                 reported.as_deref(),
@@ -1848,7 +1850,7 @@ impl ServerState {
     fn diff_base(&self, id: &str) -> Result<Option<crate::protocol::DiffBase>> {
         let summary = self.stored_summary(id)?;
         let checkout = self.session_checkout(&summary.path, &summary.workspace_id, id)?;
-        if let Some(branch) = journal::read_session_diff_branch(&summary.path)? {
+        if let Some(branch) = self.store().read_session_diff_branch(&summary.path)? {
             let path = self.diff_checkout_path(&summary)?;
             let tip = self
                 .inner
@@ -1877,8 +1879,10 @@ impl ServerState {
                 }
             }
         }
-        Ok(snapshot_base(self.inner.git.as_ref(), &summary.path)?
-            .map(|base| crate::protocol::DiffBase { base, branch: None }))
+        Ok(
+            snapshot_base(self.store(), self.inner.git.as_ref(), &summary.path)?
+                .map(|base| crate::protocol::DiffBase { base, branch: None }),
+        )
     }
 
     /// Resolve a checkout another Session asked to share with a new one.
@@ -1955,7 +1959,7 @@ impl ServerState {
             ensure_movable(id, interaction.activity.activity())?;
         }
         let session = self.stored_summary(id)?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+        let workspace = self.store().workspace(&session.workspace_id)?;
         if self
             .session_checkout(&session.path, &workspace.id, id)?
             .is_some()
@@ -1970,7 +1974,8 @@ impl ServerState {
         let topic =
             crate::naming::topic_for_prompt(&session.selection, session.first_prompt.as_deref());
         let checkout = worktrees.checkout(id, topic.as_ref().map(Topic::branch))?;
-        journal::store_session_checkout(&session.path, &checkout)?;
+        self.store()
+            .store_session_checkout(&session.path, &checkout)?;
         Ok(())
     }
 
@@ -1989,8 +1994,8 @@ impl ServerState {
     /// answers what happened to every Session it considered.
     fn clean_worktrees(&self, workspace_id: Option<&str>) -> Result<Vec<CleanedWorktree>> {
         let workspaces = match workspace_id {
-            Some(id) => vec![crate::workspace::get(&self.inner.store_root, id)?],
-            None => crate::workspace::list(&self.inner.store_root)?,
+            Some(id) => vec![self.store().workspace(id)?],
+            None => self.store().list_workspaces()?,
         };
         let mut cleaned = Vec::new();
         for workspace in workspaces {
@@ -1998,7 +2003,7 @@ impl ServerState {
             // so that a pass over Workspaces which never made worktrees does
             // not create the directory they would have used.
             let mut worktrees = None;
-            let sessions = journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
+            let sessions = self.store().list_workspace_sessions(&workspace.id)?;
             let retained = self.checkouts_in_use(&sessions, &workspace.id)?;
             for session in sessions {
                 if session.completed == CompletionState::Active {
@@ -2059,15 +2064,14 @@ impl ServerState {
     /// another's checkout record the same one.
     fn list_worktrees(&self, workspace_id: Option<&str>) -> Result<Vec<WorktreeSummary>> {
         let workspaces = match workspace_id {
-            Some(id) => vec![crate::workspace::get(&self.inner.store_root, id)?],
-            None => crate::workspace::list(&self.inner.store_root)?,
+            Some(id) => vec![self.store().workspace(id)?],
+            None => self.store().list_workspaces()?,
         };
         let mut listed = Vec::new();
         for workspace in workspaces {
             let mut worktrees: Vec<WorktreeSummary> = Vec::new();
-            let mut sessions =
-                journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?;
-            journal::Lineage::of(&sessions).report(&mut sessions);
+            let mut sessions = self.store().list_workspace_sessions(&workspace.id)?;
+            styra_store::Lineage::of(&sessions).report(&mut sessions);
             for session in sessions {
                 let Some(checkout) =
                     self.session_checkout(&session.path, &workspace.id, &session.id)?
@@ -2100,13 +2104,10 @@ impl ServerState {
             }
             // Directories nothing records: left by a Session since deleted, or
             // by a launch that failed after Git made the checkout.
-            let parent = crate::workspace::worktrees_dir(&self.inner.store_root, &workspace.id);
-            let mut unrecorded = std::fs::read_dir(&parent)
+            let mut unrecorded = self
+                .store()
+                .worktree_directories(&workspace.id)
                 .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
                 .filter(|path| {
                     !worktrees
                         .iter()
@@ -2172,7 +2173,7 @@ impl ServerState {
             return Ok(WorktreeCleanup::Live);
         }
         if !path.exists() {
-            journal::clear_session_worktree(&session.path)?;
+            self.store().clear_session_worktree(&session.path)?;
             return Ok(WorktreeCleanup::AlreadyGone);
         }
         match self.inner.git.has_uncommitted_changes(path) {
@@ -2191,7 +2192,7 @@ impl ServerState {
         }
         // Only now: a record cleared before the removal succeeded would leave
         // the Session unable to name the directory its work is still in.
-        journal::clear_session_worktree(&session.path)?;
+        self.store().clear_session_worktree(&session.path)?;
         Ok(WorktreeCleanup::Removed)
     }
 
@@ -2211,23 +2212,23 @@ impl ServerState {
     }
 
     pub fn new(store_root: PathBuf, socket: PathBuf) -> Self {
-        Self::with_socket(
+        Self::with_backends(
             crate::git::SystemGit::shared(),
-            store_root,
+            Arc::new(FilesystemTranscripts),
+            Store::filesystem(store_root),
             Some(socket),
-            None,
             crate::user_config::default_path(),
         )
     }
 
     /// A server for a host process that drives it directly, with no socket
     /// bound and so nothing listening for other clients.
-    pub(crate) fn in_process(store_root: PathBuf, lock: std::fs::File) -> Self {
-        Self::with_socket(
+    pub(crate) fn in_process(store: Store) -> Self {
+        Self::with_backends(
             crate::git::SystemGit::shared(),
-            store_root,
+            Arc::new(FilesystemTranscripts),
+            store,
             None,
-            Some(lock),
             crate::user_config::default_path(),
         )
     }
@@ -2236,32 +2237,32 @@ impl ServerState {
     /// other part of the server is the real one, so what a test drives here is
     /// the launch logic itself and not a reimplementation of it.
     pub fn with_git(git: Arc<dyn crate::git::Git>, store_root: PathBuf) -> Self {
-        Self::with_socket(git, store_root, None, None, None)
+        Self::with_store(git, Store::filesystem(store_root))
     }
 
-    fn with_socket(
-        git: Arc<dyn crate::git::Git>,
-        store_root: PathBuf,
-        socket: Option<PathBuf>,
-        standalone_lock: Option<std::fs::File>,
-        user_config: Option<PathBuf>,
-    ) -> Self {
-        Self::with_backends(
-            git,
-            Arc::new(FilesystemTranscripts),
-            store_root,
-            socket,
-            standalone_lock,
-            user_config,
-        )
+    /// Construct a server with independent Git and durable storage backends.
+    pub fn with_store(git: Arc<dyn crate::git::Git>, store: Store) -> Self {
+        Self::with_backends(git, Arc::new(FilesystemTranscripts), store, None, None)
+    }
+
+    fn store(&self) -> &Store {
+        &self.inner.store
+    }
+
+    fn validated_repository(&self, path: Option<&Path>) -> Result<Option<PathBuf>> {
+        path.map(|path| {
+            let root = self.inner.git.repository_root(path)?;
+            self.inner.git.mounts(&root)?;
+            Ok(root)
+        })
+        .transpose()
     }
 
     fn with_backends(
         git: Arc<dyn crate::git::Git>,
         native_transcripts: Arc<dyn NativeTranscripts>,
-        store_root: PathBuf,
+        store: Store,
         socket: Option<PathBuf>,
-        standalone_lock: Option<std::fs::File>,
         user_config: Option<PathBuf>,
     ) -> Self {
         // With no socket to sit beside, the brokers go to the per-user runtime
@@ -2274,21 +2275,20 @@ impl ServerState {
             None => crate::paths::default_socket()
                 .ok()
                 .and_then(|socket| socket.parent().map(Path::to_path_buf))
-                .unwrap_or_else(|| store_root.clone()),
+                .unwrap_or_else(|| store.root().to_path_buf()),
         }
         .join("sandboxes");
         let state = Self {
             inner: Arc::new(ServerInner {
-                actions: Arc::new(ActionLog::new(&store_root)),
-                quota: Arc::new(crate::quota::QuotaLog::open(&store_root)),
-                roster: crate::roster::Roster::open(&store_root),
+                actions: Arc::new(ActionLog::new(&store)),
+                quota: Arc::new(styra_store::QuotaLog::open(&store)),
+                roster: styra_store::Roster::open(&store),
                 git,
                 native_transcripts,
-                store_root,
+                store,
                 socket,
                 control_root,
                 interactions: Mutex::new(HashMap::new()),
-                _standalone_lock: standalone_lock,
                 workspace_metadata: Mutex::new(()),
                 automatic: AutomaticActions::default(),
                 integration_git: Mutex::new(()),
@@ -2301,10 +2301,6 @@ impl ServerState {
         // it is the one that has to be picked up again.
         state.watch_quota_resets();
         state
-    }
-
-    pub fn store_root(&self) -> &Path {
-        &self.inner.store_root
     }
 
     /// The environment the operator's user config adds to every sandbox.
@@ -2334,15 +2330,12 @@ impl ServerState {
         name: Option<String>,
         prepare: impl FnOnce(&mut Journal, &str) -> Result<PathBuf>,
     ) -> Result<(Journal, String, PathBuf)> {
-        let (mut journal, id) = Journal::create_in_workspace(
-            &self.inner.store_root,
-            workspace_id,
-            profile,
-            selection,
-            name,
-        )?;
+        let (mut journal, id) =
+            self.store()
+                .create_session(workspace_id, profile, selection, name)?;
         let checkout = prepare(&mut journal, &id)?;
         ensure_initial_snapshot(
+            self.store(),
             self.inner.git.as_ref(),
             journal.path(),
             &checkout,
@@ -2352,8 +2345,7 @@ impl ServerState {
     }
 
     fn create_session(&self, request: CreateSession) -> Result<SessionInfo> {
-        let owning_workspace =
-            crate::workspace::get(&self.inner.store_root, &request.workspace_id)?;
+        let owning_workspace = self.store().workspace(&request.workspace_id)?;
         anyhow::ensure!(
             request.base_branch.is_none() || request.create_worktree,
             "a base branch is only used for a new Git worktree"
@@ -2379,7 +2371,7 @@ impl ServerState {
         let workspace = owning_workspace.host_path;
         let layout = launch_layout(worktrees.as_ref(), &workspace);
         let selection = request.selection;
-        let requested_name = journal::normalize_session_name(request.name.as_deref())?;
+        let requested_name = styra_store::normalize_session_name(request.name.as_deref())?;
         // What this launch is about, in one errand: the readable half of the
         // branch name and, unless the client named the Session itself, the
         // Session's own name. Skipped when it would be read by nobody — a
@@ -2391,7 +2383,7 @@ impl ServerState {
             .flatten();
         let name = requested_name
             .or_else(|| topic.as_ref().and_then(Topic::title).map(str::to_owned))
-            .or_else(|| journal::name_from_message(request.message.as_deref()));
+            .or_else(|| styra_store::name_from_message(request.message.as_deref()));
         // The Workspace's standing policy with this launch's own over it. Done
         // here rather than in the client so every launch path resolves the same
         // way, and a client cannot launch under something the plan did not show.
@@ -2428,7 +2420,8 @@ impl ServerState {
                     // both Sessions then work in the one checkout, as sharing means.
                     (Some(inherited), worktrees) => {
                         let checkout = self.shared_checkout(inherited, worktrees.as_ref())?;
-                        journal::store_session_checkout(journal.path(), &checkout)?;
+                        self.store()
+                            .store_session_checkout(journal.path(), &checkout)?;
                         checkout.prepare_directory()?
                     }
                     (None, Some(worktrees)) => {
@@ -2443,7 +2436,7 @@ impl ServerState {
                         // Written down here, while the name and the branch are known
                         // first-hand, rather than left to be recognised later from
                         // the shape of a directory name.
-                        journal::store_session_checkout(journal.path(), &made)?;
+                        self.store().store_session_checkout(journal.path(), &made)?;
                         made.prepare_directory()?
                     }
                     (None, None) => workspace.clone(),
@@ -2453,10 +2446,7 @@ impl ServerState {
         )?;
         let automatic_mounts = worktree_mounts(worktrees.as_ref(), &checkout);
         let journal_path = journal.path().to_path_buf();
-        let diagnostics = journal_path
-            .parent()
-            .unwrap_or(&self.inner.store_root)
-            .join("diagnostics.log");
+        let session_path = journal.directory().to_path_buf();
         let spec = InteractionSpec {
             profile,
             resume_provider_session_id: None,
@@ -2497,18 +2487,18 @@ impl ServerState {
             return Err(error);
         }
         // Before the spawn, whose reader thread writes the same metadata.
-        journal::store_session_launch(&journal_path, &request.launch)?;
+        self.store()
+            .store_session_launch(&journal_path, &request.launch)?;
         let backend = Box::new(backend);
-        let (interaction, receiver) =
-            match Interaction::spawn(spec, backend, journal, id.clone(), diagnostics) {
-                Ok(spawned) => spawned,
-                Err(error) => {
-                    if let Some(control) = shell.socket.parent() {
-                        std::fs::remove_dir_all(control).ok();
-                    }
-                    return Err(error);
+        let (interaction, receiver) = match Interaction::spawn(spec, backend, journal, id.clone()) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                if let Some(control) = shell.socket.parent() {
+                    std::fs::remove_dir_all(control).ok();
                 }
-            };
+                return Err(error);
+            }
+        };
         let updates = Arc::new(Mutex::new(Vec::new()));
         let activity = Arc::new(CurrentActivity::new());
         let idle = Arc::new(IdleNotice::new(true));
@@ -2520,6 +2510,7 @@ impl ServerState {
             checkout.clone(),
         ));
         let managed = Arc::new(ManagedInteraction {
+            store: self.store().clone(),
             interaction,
             updates: Arc::clone(&updates),
             activity: Arc::clone(&activity),
@@ -2537,7 +2528,7 @@ impl ServerState {
             // A new Session has no answer of its own yet, so where it works
             // decides: `checkout` is the Workspace directory unless it was
             // given a linked checkout above.
-            auto_commit: Arc::new(AtomicBool::new(journal::resolve_auto_commit(
+            auto_commit: Arc::new(AtomicBool::new(styra_store::resolve_auto_commit(
                 None,
                 checkout != workspace,
             ))),
@@ -2545,13 +2536,10 @@ impl ServerState {
             refused_by: Arc::new(Mutex::new(None)),
             interrupt_requested: Arc::clone(&interrupt_requested),
             launch: request.launch.clone(),
-            session_path: journal_path
-                .parent()
-                .unwrap_or(&self.inner.store_root)
-                .to_path_buf(),
+            session_path,
             focus_requested: request.focus,
             // Asking for an interaction is the first time anyone turns to it.
-            interacted_at_ms: AtomicU64::new(journal::now_ms()),
+            interacted_at_ms: AtomicU64::new(styra_store::now_ms()),
             last_user_message_at_ms: AtomicU64::new(0),
         });
         let reported_selection = Arc::downgrade(&managed);
@@ -2696,7 +2684,7 @@ impl ServerState {
                         {
                             quota.observe(&quota_session, quota_provider, line.at_ms, &line.text)
                         }
-                        _ => crate::quota::Observed::default(),
+                        _ => styra_store::Observed::default(),
                     };
                     // Which window refused the work is the interaction's own
                     // business, unlike the figures: it is why this one is about
@@ -2775,7 +2763,8 @@ impl ServerState {
             // is what makes a typed one-shot a single request.
             let message = match request.contract {
                 Some(contract) => {
-                    journal::store_session_contract(&managed.session_path, contract)?;
+                    self.store()
+                        .store_session_contract(&managed.session_path, contract)?;
                     crate::contract::frame(message, contract)
                 }
                 None => message.to_owned(),
@@ -2818,8 +2807,7 @@ impl ServerState {
     /// control directory, and the worktree a Workspace that makes them would
     /// check out — carry a placeholder for the directory the launch will make.
     fn plan_session(&self, request: crate::protocol::PlanSession) -> Result<DrivaOptions> {
-        let owning_workspace =
-            crate::workspace::get(&self.inner.store_root, &request.workspace_id)?;
+        let owning_workspace = self.store().workspace(&request.workspace_id)?;
         let source_checkout =
             self.inherited_checkout(&owning_workspace.id, request.checkout_from.as_deref())?;
         let mut inherited_checkout = if request.create_worktree {
@@ -2906,7 +2894,7 @@ impl ServerState {
 
     /// The Driva templates a launch in this Workspace could name.
     fn list_templates(&self, workspace_id: &str) -> Result<Vec<TemplateSummary>> {
-        let owning_workspace = crate::workspace::get(&self.inner.store_root, workspace_id)?;
+        let owning_workspace = self.store().workspace(workspace_id)?;
         Ok(workspace_driva_config(&owning_workspace.host_path)?
             .effective_templates()
             .into_iter()
@@ -2945,7 +2933,8 @@ impl ServerState {
             Some(path) => worktrees.restore_at(&checkout.branch, path)?,
         }
         let directory = checkout.prepare_directory()?;
-        journal::store_session_checkout(&session.path, &checkout)?;
+        self.store()
+            .store_session_checkout(&session.path, &checkout)?;
         Ok((trees, directory))
     }
 
@@ -2958,7 +2947,7 @@ impl ServerState {
         // is launched, and refused here rather than at the request, so the
         // automatic retry after a plan window resets cannot revive one either.
         // The history stays readable; it is only running again that is gone.
-        if journal::read_session_completed(&summary.path)? == CompletionState::Sealed {
+        if self.store().read_session_completed(&summary.path)? == CompletionState::Sealed {
             anyhow::bail!(
                 "session {:?} is sealed and cannot be resumed; branch it to continue the conversation",
                 request.id
@@ -2974,7 +2963,7 @@ impl ServerState {
             }
             None => stored_selection.clone(),
         };
-        let provider_session_id = journal::read_provider_session_id(&summary.path)?
+        let provider_session_id = self.store().read_provider_session_id(&summary.path)?
             .with_context(|| {
                 format!(
                     "session {:?} has no stored provider session id; it can be viewed but not resumed",
@@ -2982,8 +2971,7 @@ impl ServerState {
                 )
             })?;
         ensure_native_session_exists(stored_selection.provider, &provider_session_id)?;
-        let owning_workspace =
-            crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
+        let owning_workspace = self.store().workspace(&summary.workspace_id)?;
         let repository_mounts = owning_workspace
             .git_repository
             .as_deref()
@@ -2997,7 +2985,10 @@ impl ServerState {
         // A request that names no policy keeps the Session's own.
         let own_launch = match request.launch {
             Some(launch) => launch,
-            None => journal::read_session_launch(&summary.path)?.unwrap_or_default(),
+            None => self
+                .store()
+                .read_session_launch(&summary.path)?
+                .unwrap_or_default(),
         };
         let launch = LaunchPolicy::merge(&owning_workspace.launch, &own_launch);
         let mut profile = crate::agent::resolve_profile(&selection, &layout)?;
@@ -3016,6 +3007,7 @@ impl ServerState {
         // initiating this resume already displays the journal, so it starts
         // after this explicit boundary.
         let seeded_updates = replayed_session_updates(
+            self.store(),
             &summary.path,
             profile.protocol,
             WorkspaceMount {
@@ -3024,7 +3016,7 @@ impl ServerState {
             },
         )?;
         let updates_after = seeded_updates.len() as u64;
-        let mut journal = Journal::open(&summary.path)?;
+        let mut journal = self.store().open_journal(&summary.path)?;
         // A resume onto a different model or effort is recorded the same way a
         // live switch is (see `Interaction::set_selection`): the Session's
         // stored selection is the one it was created with, so the journal's own
@@ -3042,7 +3034,7 @@ impl ServerState {
             )?;
         }
         let journal_path = journal.path().to_path_buf();
-        let diagnostics = summary.path.join("diagnostics.log");
+
         let spec = InteractionSpec {
             profile,
             resume_provider_session_id: Some(provider_session_id),
@@ -3087,16 +3079,18 @@ impl ServerState {
         let resumed_in =
             seeded_working_directory(&seeded_updates).unwrap_or_else(|| checkout.clone());
         ensure_initial_snapshot(
+            self.store(),
             self.inner.git.as_ref(),
             &summary.path,
             &resumed_in,
             spec.profile.protocol,
         )?;
         // Before the spawn, whose reader thread writes the same metadata.
-        journal::store_session_launch(&summary.path, &own_launch)?;
+        self.store()
+            .store_session_launch(&summary.path, &own_launch)?;
         let backend = Box::new(backend);
         let (interaction, receiver) =
-            Interaction::spawn(spec, backend, journal, request.id.clone(), diagnostics)?;
+            Interaction::spawn(spec, backend, journal, request.id.clone())?;
         // The replayed conversation counts: a resumed interaction carries on
         // from the phase its history left the indicator at rather than
         // restarting it.
@@ -3112,13 +3106,13 @@ impl ServerState {
         // A resumed Session may carry over messages that were durably queued
         // on a previous attachment (one stopped before the interaction went
         // idle enough to send them), so reload them rather than starting empty.
-        let queued = journal::read_queued_messages(&summary.path)?;
-        let auto_retry = journal::read_session_auto_retry(&summary.path)?;
+        let queued = self.store().read_queued_messages(&summary.path)?;
+        let auto_retry = self.store().read_session_auto_retry(&summary.path)?;
         // `checkout` is the Workspace directory unless the Session works in a
         // linked checkout of its own, which is what an unanswered Session's
         // default turns on.
-        let auto_commit = journal::resolve_auto_commit(
-            journal::read_session_auto_commit(&summary.path)?,
+        let auto_commit = styra_store::resolve_auto_commit(
+            self.store().read_session_auto_commit(&summary.path)?,
             checkout != workspace,
         );
         // Resuming is what undoes completion: an interaction working on the
@@ -3126,10 +3120,12 @@ impl ServerState {
         // no separate client action to clear it. Only a completed Session gets
         // this far — a sealed one was refused above — so the state it comes
         // back up in is always active.
-        journal::store_session_completed(&summary.path, CompletionState::Active)?;
+        self.store()
+            .store_session_completed(&summary.path, CompletionState::Active)?;
         let interrupt_requested = Arc::new(AtomicBool::new(false));
         let working_tree = Arc::new(WorkingTree::new(Arc::clone(&self.inner.git), resumed_in));
         let managed = Arc::new(ManagedInteraction {
+            store: self.store().clone(),
             interaction,
             updates: Arc::clone(&updates),
             activity: Arc::clone(&activity),
@@ -3158,9 +3154,9 @@ impl ServerState {
             // anyone returning to it; an operator who did is noted as they
             // open it or send it something.
             interacted_at_ms: AtomicU64::new(0),
-            last_user_message_at_ms: AtomicU64::new(journal::last_user_message_at_ms(
-                &summary.path,
-            )?),
+            last_user_message_at_ms: AtomicU64::new(
+                self.store().last_user_message_at_ms(&summary.path)?,
+            ),
         });
         let reported_selection = Arc::downgrade(&managed);
         let refused = Arc::downgrade(&managed);
@@ -3305,7 +3301,7 @@ impl ServerState {
                         {
                             quota.observe(&quota_session, quota_provider, line.at_ms, &line.text)
                         }
-                        _ => crate::quota::Observed::default(),
+                        _ => styra_store::Observed::default(),
                     };
                     // Which window refused the work is the interaction's own
                     // business, unlike the figures: it is why this one is about
@@ -3453,7 +3449,7 @@ impl ServerState {
         if let Ok(source) = self.interaction(id) {
             ensure_branchable(id, source.activity.activity())?;
         }
-        let provider_session_id = journal::read_provider_session_id(&summary.path)?
+        let provider_session_id = self.store().read_provider_session_id(&summary.path)?
             .with_context(|| {
                 format!("session {id:?} has no stored provider session id; there is no native transcript to branch from")
             })?;
@@ -3462,8 +3458,7 @@ impl ServerState {
             .native_transcripts
             .read(from_provider, &provider_session_id)?;
 
-        let owning_workspace =
-            crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
+        let owning_workspace = self.store().workspace(&summary.workspace_id)?;
         // Checkout policy is independent of the transcript history. Older
         // clients fork managed checkouts and share the ordinary Workspace.
         // Clients are refused during an automatic action before reaching
@@ -3491,7 +3486,7 @@ impl ServerState {
         // host sent it, so the text is what identifies it across the two
         // clocks.
         let selected_operator_message = at_ms
-            .map(|cutoff| journal::operator_message_at(&summary.path, cutoff))
+            .map(|cutoff| self.store().operator_message_at(&summary.path, cutoff))
             .transpose()?
             .flatten();
         native_transcripts::write_converted(
@@ -3516,11 +3511,7 @@ impl ServerState {
             &selection,
             branch_name.clone(),
             |journal, new_id| {
-                let directory = journal
-                    .path()
-                    .parent()
-                    .context("a freshly created session journal has a parent directory")?
-                    .to_path_buf();
+                let directory = journal.directory().to_path_buf();
                 // The checkout the transcript was just written for. Made before any
                 // history is copied, so a branch that cannot be given the working tree
                 // it was promised fails with nothing but an empty Session behind it.
@@ -3545,12 +3536,12 @@ impl ServerState {
                         .transpose()?
                 };
                 if let Some(checkout) = checkout {
-                    journal::store_session_checkout(&directory, &checkout)?;
+                    self.store().store_session_checkout(&directory, &checkout)?;
                     checkout.prepare_directory()?;
                 }
                 // A branch works under its source's policy until told otherwise.
-                if let Some(launch) = journal::read_session_launch(&summary.path)? {
-                    journal::store_session_launch(&directory, &launch)?;
+                if let Some(launch) = self.store().read_session_launch(&summary.path)? {
+                    self.store().store_session_launch(&directory, &launch)?;
                 }
                 // The marker goes in twice. Once before the copied history: it is the
                 // branch's first line, so reading the new Session from the top starts
@@ -3559,11 +3550,12 @@ impl ServerState {
                 // history ends and this Session's own begins — clients hide what
                 // precedes the last such marker.
                 journal.record_branch(crate::event::BranchDirection::From, id)?;
-                let source_protocol = journal::read_session_meta(&summary.path)?.protocol;
+                let source_protocol = self.store().read_session_meta(&summary.path)?.protocol;
                 journal.copy_branch_from(&summary.path, source_protocol, at_ms, history)?;
                 journal.record_branch(crate::event::BranchDirection::From, id)?;
-                journal::store_provider_session_id(&directory, &new_native_id)?;
-                journal::store_session_origin(
+                self.store()
+                    .store_provider_session_id(&directory, &new_native_id)?;
+                self.store().store_session_origin(
                     &directory,
                     SessionOrigin {
                         session_id: id.to_owned(),
@@ -3609,8 +3601,8 @@ impl ServerState {
         let checkout = checkout_state(self.inner.git.as_ref(), &host);
         // What a resume would commit with: the Session's own answer, or else
         // whether the branch works in a linked checkout of its own.
-        let auto_commit = journal::resolve_auto_commit(
-            journal::read_session_auto_commit(&branched.path)?,
+        let auto_commit = styra_store::resolve_auto_commit(
+            self.store().read_session_auto_commit(&branched.path)?,
             checkout.as_ref().is_some_and(CheckoutState::linked),
         );
         let row = InteractionSummary {
@@ -3619,17 +3611,19 @@ impl ServerState {
             tags: branched.tags.clone(),
             workspace_id: branched.workspace_id.clone(),
             selection: branched.selection.clone(),
-            expected_branch: journal::read_session_checkout(&branched.path)?
+            expected_branch: self
+                .store()
+                .read_session_checkout(&branched.path)?
                 .map(|checkout| checkout.branch),
             checkout,
             branched_from: branched.branched_from.clone(),
             workspace: host,
             activity: InteractionActivity::Stopped,
             activity_reason: Some(InteractionActivityReason::Branched),
-            activity_since_ms: journal::now_ms(),
+            activity_since_ms: styra_store::now_ms(),
             idle_unseen: false,
             interacted_at_ms: 0,
-            last_user_message_at_ms: journal::last_user_message_at_ms(&branched.path)?,
+            last_user_message_at_ms: self.store().last_user_message_at_ms(&branched.path)?,
             uncommitted_changes: false,
             last_message: None,
             recent_messages: Vec::new(),
@@ -3663,12 +3657,13 @@ impl ServerState {
     fn set_session_completion(&self, id: &str, completed: CompletionState) -> Result<()> {
         if !self.has_live_interaction(id) {
             let summary = self.stored_summary(id)?;
-            if journal::read_session_completed(&summary.path)? == CompletionState::Sealed
+            if self.store().read_session_completed(&summary.path)? == CompletionState::Sealed
                 && completed != CompletionState::Sealed
             {
                 anyhow::bail!("a sealed session cannot be un-sealed");
             }
-            journal::store_session_completed(&summary.path, completed)?;
+            self.store()
+                .store_session_completed(&summary.path, completed)?;
             if self.inner.roster.set_completed(id, completed) {
                 self.publish_roster();
             }
@@ -3695,15 +3690,9 @@ impl ServerState {
         if let Ok(interaction) = self.interaction(id) {
             return interaction.interaction.record_branch(branch_id);
         }
-        let directory = if source_path.is_dir() {
-            source_path.to_path_buf()
-        } else {
-            source_path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default()
-        };
-        Journal::open(&directory)?.record_branch(crate::event::BranchDirection::To, branch_id)
+        self.store()
+            .open_journal(source_path)?
+            .record_branch(crate::event::BranchDirection::To, branch_id)
     }
 
     fn interaction(&self, id: &str) -> Result<Arc<ManagedInteraction>> {
@@ -3738,12 +3727,13 @@ impl ServerState {
         else {
             return Ok(None);
         };
-        let meta = journal::read_session_meta(&session_path)?;
+        let meta = self.store().read_session_meta(&session_path)?;
         // The mount the previous run actually launched under, taken from the
         // row it mirrored rather than re-derived: what a launch *now* would
         // bind is a different question, and the directories this row's journal
         // names are the old sandbox's.
         let replayed = replayed_session_updates(
+            self.store(),
             &session_path,
             meta.protocol,
             WorkspaceMount {
@@ -3767,7 +3757,8 @@ impl ServerState {
         if summary.checkout.is_none() {
             let directory = seeded_working_directory(&replayed)
                 .or_else(|| {
-                    journal::read_session_checkout(&session_path)
+                    self.store()
+                        .read_session_checkout(&session_path)
                         .ok()
                         .flatten()
                         .and_then(|checkout| checkout.path)
@@ -3786,24 +3777,24 @@ impl ServerState {
             // reloads them itself, so nothing is lost by not showing them on
             // an Interaction that cannot send anything.
             queued: Vec::new(),
-            launch: journal::read_session_launch(&session_path)?,
+            launch: self.store().read_session_launch(&session_path)?,
         }))
     }
 
     /// Session `id`'s completion as a client is told it, from the `stored`
-    /// one: see [`journal::Lineage::completion`].
+    /// one: see [`styra_store::Lineage::completion`].
     fn reported_completion(
         &self,
         workspace_id: &str,
         id: &str,
         stored: CompletionState,
     ) -> CompletionState {
-        journal::Lineages::new(self.store_root()).completion(workspace_id, id, stored)
+        styra_store::Lineages::new(self.store()).completion(workspace_id, id, stored)
     }
 
     /// Mirror the open-Interaction list into the store. Called wherever that
     /// list changes — an Interaction opening, resuming, or being closed — and
-    /// again as the server goes down; see [`crate::roster`].
+    /// again as the server goes down; see [`styra_store::Roster`].
     fn publish_roster(&self) {
         let rows = {
             let interactions = self
@@ -3830,7 +3821,7 @@ impl ServerState {
         if !self.inner.quota.is_awaiting_reset() {
             return;
         }
-        for reset in self.inner.quota.resets(journal::now_ms()) {
+        for reset in self.inner.quota.resets(styra_store::now_ms()) {
             self.retry_after_reset(&reset);
         }
     }
@@ -3846,7 +3837,7 @@ impl ServerState {
     /// that will not run anything — so one that is still alive is asked again
     /// where it stands, and only a session whose agent is gone is revived
     /// first.
-    fn retry_after_reset(&self, reset: &crate::quota::WindowReset) {
+    fn retry_after_reset(&self, reset: &styra_store::WindowReset) {
         for held in self.held_back_by(reset) {
             let HeldBack { id, launch, alive } = held;
             if !alive {
@@ -3910,7 +3901,7 @@ impl ServerState {
     /// were told to keep at it — with the turn each was refused in the middle
     /// of, the policy it was launched under, and whether its agent is still
     /// there to be asked.
-    fn held_back_by(&self, reset: &crate::quota::WindowReset) -> Vec<HeldBack> {
+    fn held_back_by(&self, reset: &styra_store::WindowReset) -> Vec<HeldBack> {
         let interactions = self
             .inner
             .interactions
@@ -4067,7 +4058,7 @@ impl ServerState {
         command: Option<String>,
     ) -> Result<ProjectActionSession> {
         let interaction = self.interaction(id)?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &interaction.workspace_id)?;
+        let workspace = self.store().workspace(&interaction.workspace_id)?;
         let launch = LaunchPolicy::merge(&workspace.launch, &interaction.launch);
         let command = project_command(action, command.as_deref(), &launch, &interaction.driva)
             .with_context(|| {
@@ -4161,15 +4152,18 @@ impl ServerState {
             }
             None => {
                 let summary = self.stored_summary(id)?;
-                let meta = journal::read_session_meta(&summary.path)?;
-                (journal::replay(&summary.path, meta.protocol)?, summary.path)
+                let meta = self.store().read_session_meta(&summary.path)?;
+                (
+                    self.store().replay(&summary.path, meta.protocol)?,
+                    summary.path,
+                )
             }
         };
         // An explicit contract re-reads an existing answer as another shape,
         // which is also the only way to type a turn that was sent untyped.
         let contract = match contract {
             Some(contract) => contract,
-            None => journal::read_session_contract(&session_path)?.with_context(|| {
+            None => self.store().read_session_contract(&session_path)?.with_context(|| {
                 format!("session {id:?} has no typed turn to answer; name a contract to parse its last message as one")
             })?,
         };
@@ -4177,17 +4171,7 @@ impl ServerState {
     }
 
     fn stored_summary(&self, id: &str) -> Result<SessionSummary> {
-        // Probe each Workspace for this exact id rather than listing every
-        // Session in it: the directory name *is* the id, so a stat per
-        // Workspace replaces reading every stored session's metadata.
-        for workspace in crate::workspace::list(&self.inner.store_root)? {
-            if let Some(session) =
-                journal::find_workspace_session(&self.inner.store_root, &workspace.id, id)?
-            {
-                return Ok(session);
-            }
-        }
-        anyhow::bail!("stored session {id:?} was not found")
+        self.store().stored_summary(id)
     }
 
     /// `query` with the rows descended from its
@@ -4208,7 +4192,10 @@ impl ServerState {
             .lock()
             .expect("server interaction lock poisoned");
         origins.extend(interactions.values().filter_map(|managed| {
-            let origin = journal::read_session_origin(&managed.session_path).ok()??;
+            let origin = self
+                .store()
+                .read_session_origin(&managed.session_path)
+                .ok()??;
             Some((managed.interaction.session_id().to_owned(), origin))
         }));
         drop(interactions);
@@ -4235,29 +4222,18 @@ impl ServerState {
         // A Session whose checkout was cleaned up after it has no directory to
         // name, and its journal's paths are the ones inside the checkout it
         // had, so the fixed layout still describes the run that is over.
-        if let Some(checkout) = journal::read_session_checkout(&summary.path)? {
+        if let Some(checkout) = self.store().read_session_checkout(&summary.path)? {
             let layout = worktree_layout(checkout.subdirectory.as_deref()).workspace;
             return Ok((
                 checkout.directory().unwrap_or_else(|| layout.clone()),
                 layout,
             ));
         }
-        let workspace = crate::workspace::get(&self.inner.store_root, &summary.workspace_id)?;
+        let workspace = self.store().workspace(&summary.workspace_id)?;
         Ok((
             workspace.host_path.clone(),
             workspace_layout(&workspace.host_path).workspace,
         ))
-    }
-
-    fn list_tags(&self) -> Result<Vec<String>> {
-        let mut tags = std::collections::BTreeSet::new();
-        for workspace in crate::workspace::list(&self.inner.store_root)? {
-            for session in journal::list_workspace_sessions(&self.inner.store_root, &workspace.id)?
-            {
-                tags.extend(session.tags);
-            }
-        }
-        Ok(tags.into_iter().collect())
     }
 
     /// Record one audio lifecycle line, if this server has a stdout of its own.
@@ -4295,20 +4271,17 @@ impl ServerState {
                     // Restoration must audit the preserved Sessions while
                     // ordinary session access is still refused.
                     let sessions = if matches!(&request, Request::RestoreWorkspace { .. }) {
-                        journal::list_sessions_at(
-                            &crate::workspace::sessions_dir(self.store_root(), id),
-                            id,
-                        )?
+                        self.store().list_sessions_including_deleted(id)?
                     } else {
-                        journal::list_workspace_sessions(self.store_root(), id)?
+                        self.store().list_workspace_sessions(id)?
                     };
                     sessions.into_iter().map(|session| session.id).collect()
                 }
-                Scope::All => crate::workspace::list(self.store_root())?
+                Scope::All => self
+                    .store()
+                    .list_workspaces()?
                     .into_iter()
-                    .map(|workspace| {
-                        journal::list_workspace_sessions(self.store_root(), &workspace.id)
-                    })
+                    .map(|workspace| self.store().list_workspace_sessions(&workspace.id))
                     .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .flatten()
@@ -4408,7 +4381,7 @@ impl ServerState {
                 .get(id)
                 .cloned();
             if let Some(live) = live {
-                crate::workspace::get(self.store_root(), &live.workspace_id)?;
+                self.store().workspace(&live.workspace_id)?;
             } else {
                 self.stored_summary(id)?;
             }
@@ -4438,13 +4411,15 @@ impl ServerState {
                         })?;
                     self.inner.git.merge_base(&path, &tip, "HEAD")?;
                 }
-                journal::store_session_diff_branch(&summary.path, branch)?;
+                self.store()
+                    .store_session_diff_branch(&summary.path, branch)?;
                 Ok(Response::Accepted)
             }
             Request::DiffBase { id } => Ok(Response::DiffBase(self.diff_base(&id)?)),
             Request::SnapshotTurnDiff { id, turn } => {
                 let summary = self.stored_summary(&id)?;
                 Ok(Response::SnapshotTurnDiff(snapshot_turn_diff(
+                    self.store(),
                     self.inner.git.as_ref(),
                     &summary.path,
                     turn,
@@ -4489,20 +4464,14 @@ impl ServerState {
                 host_path,
                 name,
                 git_repository,
-            }) => Ok(Response::WorkspaceCreated(
-                crate::workspace::create_with_repository(
-                    self.inner.git.as_ref(),
-                    &self.inner.store_root,
-                    &host_path,
-                    name,
-                    git_repository.as_deref(),
-                )?,
-            )),
-            Request::ListWorkspaces => Ok(Response::Workspaces(crate::workspace::list(
-                &self.inner.store_root,
+            }) => Ok(Response::WorkspaceCreated(self.store().create_workspace(
+                &host_path,
+                name,
+                self.validated_repository(git_repository.as_deref())?,
             )?)),
+            Request::ListWorkspaces => Ok(Response::Workspaces(self.store().list_workspaces()?)),
             Request::ListDeletedWorkspaces => Ok(Response::Workspaces(
-                crate::workspace::list_deleted(self.store_root())?,
+                self.store().list_deleted_workspaces()?,
             )),
             Request::DeleteWorkspace { id } => {
                 let _metadata = self
@@ -4510,7 +4479,7 @@ impl ServerState {
                     .workspace_metadata
                     .lock()
                     .expect("server workspace metadata lock poisoned");
-                crate::workspace::get(self.store_root(), &id)?;
+                self.store().workspace(&id)?;
                 let live: Vec<_> = self
                     .inner
                     .interactions
@@ -4522,16 +4491,13 @@ impl ServerState {
                     .collect();
                 // Refuse deletion while integration is running, and only hide
                 // the Workspace once every sandbox has actually exited.
-                for session in journal::list_workspace_sessions(self.store_root(), &id)? {
+                for session in self.store().list_workspace_sessions(&id)? {
                     self.ensure_no_automatic_action(&session.id)?;
                 }
                 for interaction in live {
                     interaction.kill()?;
                 }
-                Ok(Response::Workspace(crate::workspace::delete(
-                    self.store_root(),
-                    &id,
-                )?))
+                Ok(Response::Workspace(self.store().delete_workspace(&id)?))
             }
             Request::RestoreWorkspace { id } => {
                 let _metadata = self
@@ -4539,10 +4505,7 @@ impl ServerState {
                     .workspace_metadata
                     .lock()
                     .expect("server workspace metadata lock poisoned");
-                Ok(Response::Workspace(crate::workspace::restore(
-                    self.store_root(),
-                    &id,
-                )?))
+                Ok(Response::Workspace(self.store().restore_workspace(&id)?))
             }
             Request::Workspace { id } => {
                 let _metadata = self
@@ -4550,13 +4513,10 @@ impl ServerState {
                     .workspace_metadata
                     .lock()
                     .expect("server workspace metadata lock poisoned");
-                Ok(Response::Workspace(crate::workspace::access(
-                    &self.inner.store_root,
-                    &id,
-                )?))
+                Ok(Response::Workspace(self.store().access_workspace(&id)?))
             }
             Request::WorkspaceForPath { path } => Ok(Response::WorkspaceForPath(
-                crate::workspace::for_path(&self.inner.store_root, &path)?,
+                self.store().workspace_for_path(&path)?,
             )),
             Request::RenameWorkspace(request) => {
                 let _metadata = self
@@ -4564,11 +4524,10 @@ impl ServerState {
                     .workspace_metadata
                     .lock()
                     .expect("server workspace metadata lock poisoned");
-                Ok(Response::WorkspaceRenamed(crate::workspace::rename(
-                    &self.inner.store_root,
-                    &request.id,
-                    request.name.as_deref(),
-                )?))
+                Ok(Response::WorkspaceRenamed(
+                    self.store()
+                        .rename_workspace(&request.id, request.name.as_deref())?,
+                ))
             }
             Request::SetWorkspaceGitRepository {
                 workspace_id,
@@ -4580,11 +4539,9 @@ impl ServerState {
                     .lock()
                     .expect("server workspace metadata lock poisoned");
                 Ok(Response::WorkspaceGitRepositoryUpdated(
-                    crate::workspace::set_git_repository(
-                        self.inner.git.as_ref(),
-                        &self.inner.store_root,
+                    self.store().set_git_repository(
                         &workspace_id,
-                        git_repository.as_deref(),
+                        self.validated_repository(git_repository.as_deref())?,
                     )?,
                 ))
             }
@@ -4598,11 +4555,7 @@ impl ServerState {
                     .lock()
                     .expect("server workspace metadata lock poisoned");
                 Ok(Response::WorkspaceHostPathUpdated(
-                    crate::workspace::set_host_path(
-                        &self.inner.store_root,
-                        &workspace_id,
-                        &host_path,
-                    )?,
+                    self.store().set_host_path(&workspace_id, &host_path)?,
                 ))
             }
             Request::WorkspaceLaunch { workspace_id } => {
@@ -4611,10 +4564,9 @@ impl ServerState {
                     .workspace_metadata
                     .lock()
                     .expect("server workspace metadata lock poisoned");
-                Ok(Response::WorkspaceLaunch(crate::workspace::launch(
-                    &self.inner.store_root,
-                    &workspace_id,
-                )?))
+                Ok(Response::WorkspaceLaunch(
+                    self.store().workspace_launch(&workspace_id)?,
+                ))
             }
             Request::CreateSession(request) => {
                 Ok(Response::SessionCreated(self.create_session(request)?))
@@ -4649,7 +4601,8 @@ impl ServerState {
                 Ok(Response::Accepted)
             }
             Request::SessionBranchHistory { id } => Ok(Response::SessionBranchHistory(
-                journal::read_session_branch_history(&self.stored_summary(&id)?.path)?,
+                self.store()
+                    .read_session_branch_history(&self.stored_summary(&id)?.path)?,
             )),
             Request::RebaseSession { id } => {
                 self.start_rebase(&id)?;
@@ -4671,7 +4624,7 @@ impl ServerState {
                 let session = self.stored_summary(&id)?;
                 Ok(Response::SessionName(crate::naming::name_for_prompt(
                     &session.selection,
-                    journal::own_first_prompt_at(&session.path)?.as_deref(),
+                    self.store().own_first_prompt_at(&session.path)?.as_deref(),
                 )?))
             }
             Request::GenerateEditReport {
@@ -4714,26 +4667,28 @@ impl ServerState {
             }
             Request::RenameSession(request) => {
                 let summary = self.stored_summary(&request.id)?;
-                journal::store_session_name(&summary.path, request.name.as_deref())?;
+                self.store()
+                    .store_session_name(&summary.path, request.name.as_deref())?;
                 Ok(Response::SessionRenamed(self.stored_summary(&request.id)?))
             }
             Request::SetSessionTags(request) => {
                 let summary = self.stored_summary(&request.id)?;
-                journal::store_session_tags(&summary.path, &request.tags)?;
+                self.store()
+                    .store_session_tags(&summary.path, &request.tags)?;
                 Ok(Response::SessionTagsUpdated(
                     self.stored_summary(&request.id)?,
                 ))
             }
-            Request::ListTags => Ok(Response::Tags(self.list_tags()?)),
+            Request::ListTags => Ok(Response::Tags(self.store().list_tags()?)),
             Request::SessionComposer { id } => {
                 let summary = self.stored_summary(&id)?;
-                Ok(Response::SessionComposer(journal::read_composer(
-                    &summary.path,
-                )?))
+                Ok(Response::SessionComposer(
+                    self.store().read_composer(&summary.path)?,
+                ))
             }
             Request::SetSessionComposer { id, composer } => {
                 let summary = self.stored_summary(&id)?;
-                journal::write_composer(&summary.path, &composer)?;
+                self.store().write_composer(&summary.path, &composer)?;
                 Ok(Response::SessionComposerStored)
             }
             #[cfg(not(feature = "audio"))]
@@ -4777,7 +4732,7 @@ impl ServerState {
                     .lock()
                     .expect("server workspace metadata lock poisoned");
                 Ok(Response::WorkspaceLaunchUpdated(
-                    crate::workspace::change_launch(&self.inner.store_root, &workspace_id, change)?,
+                    self.store().change_launch(&workspace_id, change)?,
                 ))
             }
             Request::SendMessage { id, message } => {
@@ -4960,7 +4915,7 @@ impl ServerState {
                     skip_done: false,
                     ..query.clone()
                 };
-                let mut lineages = journal::Lineages::new(self.store_root());
+                let mut lineages = styra_store::Lineages::new(self.store());
                 let interactions = self
                     .inner
                     .interactions
@@ -4992,7 +4947,7 @@ impl ServerState {
                 // Interactions a previous run had open and the operator never
                 // closed. They are listed beside this run's own, stopped: the
                 // conversation is still theirs to go back to, and only the
-                // agent is gone. See [`crate::roster`].
+                // agent is gone. See [`styra_store::Roster`].
                 summaries.extend(
                     self.inner
                         .roster
@@ -5008,11 +4963,12 @@ impl ServerState {
                         })
                         .filter(|summary| query.admits_summary(summary)),
                 );
-                let active: std::collections::HashSet<_> =
-                    crate::workspace::list(self.store_root())?
-                        .into_iter()
-                        .map(|workspace| workspace.id)
-                        .collect();
+                let active: std::collections::HashSet<_> = self
+                    .store()
+                    .list_workspaces()?
+                    .into_iter()
+                    .map(|workspace| workspace.id)
+                    .collect();
                 summaries.retain(|summary| active.contains(&summary.workspace_id));
                 // Newest first: the id embeds a millisecond timestamp, so a
                 // descending id sort orders interactions by creation time.
@@ -5020,22 +4976,21 @@ impl ServerState {
                 Ok(Response::Interactions(summaries))
             }
             Request::ListSessions { workspace_id } => {
-                crate::workspace::get(self.store_root(), &workspace_id)?;
-                let mut sessions =
-                    journal::list_workspace_sessions(self.store_root(), &workspace_id)?;
-                journal::Lineage::of(&sessions).report(&mut sessions);
+                self.store().workspace(&workspace_id)?;
+                let mut sessions = self.store().list_workspace_sessions(&workspace_id)?;
+                styra_store::Lineage::of(&sessions).report(&mut sessions);
                 Ok(Response::StoredSessions(sessions))
             }
             Request::StoredSession { id, raw: want_raw } => {
                 let mut summary = self.stored_summary(&id)?;
                 summary.completed =
                     self.reported_completion(&summary.workspace_id, &summary.id, summary.completed);
-                let meta = journal::read_session_meta(&summary.path)?;
-                let events = journal::replay(&summary.path, meta.protocol)?;
+                let meta = self.store().read_session_meta(&summary.path)?;
+                let events = self.store().replay(&summary.path, meta.protocol)?;
                 // Reconstructing the raw lines re-reads and re-parses the whole
                 // journal, so only pay for it when the caller renders them.
                 let raw = if want_raw {
-                    journal::replay_raw(&summary.path)?
+                    self.store().replay_raw(&summary.path)?
                 } else {
                     Vec::new()
                 };
@@ -5044,6 +4999,7 @@ impl ServerState {
                 // directory is not in any event it is about to show.
                 let (host, sandbox) = self.stored_workspace_mount(&summary)?;
                 let working_directory = replayed_working_directory(
+                    self.store(),
                     &summary.path,
                     meta.protocol,
                     WorkspaceMount {
@@ -5051,7 +5007,7 @@ impl ServerState {
                         sandbox: &sandbox,
                     },
                 );
-                let launch = journal::read_session_launch(&summary.path)?;
+                let launch = self.store().read_session_launch(&summary.path)?;
                 Ok(Response::StoredSession(StoredSession {
                     summary,
                     events,
@@ -5062,7 +5018,9 @@ impl ServerState {
             }
             Request::ProviderRaw { id } => {
                 let summary = self.stored_summary(&id)?;
-                let provider_session_id = journal::read_provider_session_id(&summary.path)?
+                let provider_session_id = self
+                    .store()
+                    .read_provider_session_id(&summary.path)?
                     .with_context(|| format!("session {id:?} has no stored provider session id"))?;
                 let path =
                     find_native_session_file(summary.selection.provider, &provider_session_id)?;
@@ -5105,15 +5063,16 @@ impl ServerState {
 /// before the line that carries it to the agent. Sent as two separate runs
 /// instead, every replayed entry would arrive with no line to link to.
 fn replayed_session_updates(
+    store: &Store,
     path: &Path,
     protocol: crate::event::Protocol,
     workspace: WorkspaceMount<'_>,
 ) -> Result<Vec<SequencedUpdate>> {
-    let journal::ReplayedJournal {
+    let styra_store::ReplayedJournal {
         events,
         raw,
         last_reported_cwd,
-    } = journal::replay_restored(path, protocol)?;
+    } = store.replay_restored(path, protocol)?;
     let mut updates = Vec::with_capacity(events.len() + raw.len());
     let mut lines = raw.into_iter();
     for event in events {
@@ -5196,11 +5155,12 @@ struct WorkspaceMount<'a> {
 /// history it holds is what the caller came for, and a missing directory costs
 /// only the fallback to that root.
 fn replayed_working_directory(
+    store: &Store,
     path: &Path,
     protocol: crate::event::Protocol,
     workspace: WorkspaceMount<'_>,
 ) -> Option<PathBuf> {
-    let reported = journal::last_reported_cwd(path, protocol).ok().flatten();
+    let reported = store.last_reported_cwd(path, protocol).ok().flatten();
     replayed_host_working_directory(reported.as_deref(), workspace)
 }
 
@@ -5441,7 +5401,7 @@ struct BranchPoint<'a> {
     at_ms: Option<u64>,
     history: crate::protocol::BranchHistory,
     /// The operator message the cutoff lands on, when it lands on one; see
-    /// [`crate::journal::operator_message_at`].
+    /// [`Store::operator_message_at`].
     selected_operator_message: Option<&'a str>,
 }
 

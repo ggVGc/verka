@@ -323,7 +323,7 @@ impl Streams {
         let tag = format!(
             "styra-errand-{}-{}",
             std::process::id(),
-            crate::journal::now_ms()
+            styra_store::now_ms()
         );
         let input = std::env::temp_dir().join(format!("{tag}.in"));
         let output = std::env::temp_dir().join(format!("{tag}.out"));

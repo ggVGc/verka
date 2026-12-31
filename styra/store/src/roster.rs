@@ -36,6 +36,7 @@ use crate::protocol::{
     CompletionState, DrivaOptions, InteractionActivity, InteractionActivityReason,
     InteractionQuery, InteractionSummary,
 };
+use crate::Store;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -64,10 +65,9 @@ struct Entry {
 pub type Row = (PathBuf, InteractionSummary, DrivaOptions);
 
 /// The open-Interaction list as the store holds it.
-#[derive(Default)]
 pub struct Roster {
-    /// `None` for a roster that keeps nothing past the life of the process.
-    path: Option<PathBuf>,
+    store: Store,
+    path: PathBuf,
     /// Rows from a previous run that this run has not superseded. An entry
     /// leaves when the operator closes it, or when the Session is resumed and
     /// becomes a live Interaction again.
@@ -83,9 +83,9 @@ impl Roster {
     /// still listed as stored Sessions, so the cost of a damaged roster is
     /// that the operator reopens their conversations by hand — not a server
     /// that refuses to start.
-    pub fn open(store_root: &Path) -> Self {
-        let path = store_root.join(ROSTER_FILE);
-        let entries = match read(&path) {
+    pub fn open(store: &Store) -> Self {
+        let path = store.root.join(ROSTER_FILE);
+        let entries = match read(store, &path) {
             Ok(entries) => entries,
             Err(error) => {
                 eprintln!("styra-server: reopening the interaction roster: {error:#}");
@@ -97,11 +97,11 @@ impl Roster {
             // A Session deleted while this roster was on disk leaves a row
             // pointing at nothing. Drop it here rather than showing the
             // operator a conversation they cannot open.
-            .filter(|entry| entry.session_path.is_dir())
+            .filter(|entry| store.backend.is_dir(&entry.session_path))
             .map(|mut entry| {
                 // Recover older rosters' missing message time, and messages
                 // journaled after the last roster snapshot, once at startup.
-                if let Ok(at_ms) = crate::journal::last_user_message_at_ms(&entry.session_path) {
+                if let Ok(at_ms) = store.last_user_message_at_ms(&entry.session_path) {
                     if at_ms != 0 {
                         entry.summary.last_user_message_at_ms = at_ms;
                     }
@@ -115,7 +115,7 @@ impl Roster {
                 if entry.summary.activity != InteractionActivity::Stopped {
                     entry.summary.activity = InteractionActivity::Stopped;
                     entry.summary.activity_reason = Some(
-                        if crate::journal::ends_mid_turn(&entry.session_path).unwrap_or(false) {
+                        if store.ends_mid_turn(&entry.session_path).unwrap_or(false) {
                             InteractionActivityReason::ServerRestartedMidTurn
                         } else {
                             InteractionActivityReason::ServerRestarted
@@ -134,41 +134,35 @@ impl Roster {
                 // missing (caught by the filter above, but a race is still
                 // possible) is read as not completed rather than dropping the
                 // row a second time.
-                entry.summary.completed =
-                    crate::journal::read_session_completed(&entry.session_path)
-                        .unwrap_or(CompletionState::Active);
+                entry.summary.completed = store
+                    .read_session_completed(&entry.session_path)
+                    .unwrap_or(CompletionState::Active);
                 // A row mirrored before this was reported has none; the
                 // Session's own record has it, and it is set once, so the
                 // record is right whichever run wrote the row.
                 if entry.summary.branched_from.is_none() {
-                    entry.summary.branched_from =
-                        crate::journal::read_session_checkout(&entry.session_path)
-                            .ok()
-                            .flatten()
-                            .and_then(|checkout| checkout.branched_from);
+                    entry.summary.branched_from = store
+                        .read_session_checkout(&entry.session_path)
+                        .ok()
+                        .flatten()
+                        .and_then(|checkout| checkout.branched_from);
                 }
                 // Where a Session was branched from never changes, but a row
                 // mirrored before summaries carried it does not say.
                 if entry.summary.origin.is_none() {
-                    entry.summary.origin = crate::journal::session_summary_at(
-                        &entry.session_path,
-                        &entry.summary.workspace_id,
-                    )
-                    .ok()
-                    .and_then(|summary| summary.origin);
+                    entry.summary.origin = store
+                        .session_summary_at(&entry.session_path, &entry.summary.workspace_id)
+                        .ok()
+                        .and_then(|summary| summary.origin);
                 }
                 (entry.summary.id.clone(), entry)
             })
             .collect();
         Self {
-            path: Some(path),
+            store: store.clone(),
+            path,
             restored: Mutex::new(restored),
         }
-    }
-
-    /// A roster that keeps nothing past the life of the process.
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// The rows a previous run left that `query` admits, in no particular
@@ -181,7 +175,7 @@ impl Roster {
         self.lock()
             .values()
             .filter(|entry| query.admits_summary(&entry.summary))
-            .map(current_summary)
+            .map(|entry| current_summary(&self.store, entry))
             .collect()
     }
 
@@ -203,7 +197,7 @@ impl Roster {
         self.lock().get(id).map(|entry| {
             (
                 entry.session_path.clone(),
-                current_summary(entry),
+                current_summary(&self.store, entry),
                 entry.driva.clone(),
             )
         })
@@ -242,7 +236,7 @@ impl Roster {
         };
         entry.summary.activity = InteractionActivity::Stopped;
         entry.summary.activity_reason = Some(InteractionActivityReason::Paused);
-        entry.summary.activity_since_ms = crate::journal::now_ms();
+        entry.summary.activity_since_ms = crate::now_ms();
         true
     }
 
@@ -274,9 +268,6 @@ impl Roster {
     /// graceful shutdown mirrors each row as it finally stood rather than as
     /// it stood when it was opened.
     pub fn publish(&self, live: Vec<Row>) {
-        let Some(path) = &self.path else {
-            return;
-        };
         let mut entries: Vec<Entry> = live
             .into_iter()
             .map(|(session_path, mut summary, driva)| {
@@ -305,7 +296,7 @@ impl Roster {
                     entry
                 }),
         );
-        if let Err(error) = write(path, &entries) {
+        if let Err(error) = write(&self.store, &self.path, &entries) {
             eprintln!("styra-server: mirroring the interaction roster: {error:#}");
         }
     }
@@ -321,18 +312,22 @@ impl Roster {
 /// metadata that still changes after the process which produced it is gone.
 /// A roster written by an older build may contain a name, but it is transport
 /// history rather than an authority and is deliberately ignored here.
-fn current_summary(entry: &Entry) -> InteractionSummary {
+fn current_summary(store: &Store, entry: &Entry) -> InteractionSummary {
     let mut summary = entry.summary.clone();
-    summary.name = crate::journal::read_session_name(&entry.session_path).unwrap_or_default();
+    summary.name = store
+        .read_session_name(&entry.session_path)
+        .unwrap_or_default();
     // Tags are edited on the Session after the run that mirrored this row, so
     // the mirrored copy is stale the moment the operator retags a stopped row.
-    summary.tags = crate::journal::read_session_tags(&entry.session_path).unwrap_or_default();
+    summary.tags = store
+        .read_session_tags(&entry.session_path)
+        .unwrap_or_default();
     // A stopped Session can switch provider without creating a new row.
-    if let Ok(meta) = crate::journal::read_session_meta(&entry.session_path) {
+    if let Ok(meta) = store.read_session_meta(&entry.session_path) {
         summary.selection = meta.selection;
     }
     // Integration can land, or finish cleaning up, after the row was mirrored.
-    summary.integration = crate::journal::read_session_integration(&entry.session_path);
+    summary.integration = store.read_session_integration(&entry.session_path);
     // A focus request was about the launch, which a restored row is long past.
     summary.focus_requested = false;
     summary
@@ -341,8 +336,8 @@ fn current_summary(entry: &Entry) -> InteractionSummary {
 /// Read the mirrored rows, skipping any line that no longer parses. A summary
 /// gained fields over time and will again; a row this build cannot read is one
 /// row lost, not a roster refused.
-fn read(path: &Path) -> Result<Vec<Entry>> {
-    let text = match std::fs::read_to_string(path) {
+fn read(store: &Store, path: &Path) -> Result<Vec<Entry>> {
+    let text = match store.backend.read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
@@ -370,28 +365,20 @@ fn read(path: &Path) -> Result<Vec<Entry>> {
 
 /// Publish the whole roster, atomically: the next run must never read a file
 /// half-written by an Interaction that opened mid-rewrite.
-fn write(path: &Path, entries: &[Entry]) -> Result<()> {
+fn write(store: &Store, path: &Path, entries: &[Entry]) -> Result<()> {
     let mut text = String::new();
     for entry in entries {
         text.push_str(&serde_json::to_string(entry).context("serializing an interaction row")?);
         text.push('\n');
     }
     let directory = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(directory)
+    store
+        .backend
+        .create_dir_all(directory)
         .with_context(|| format!("creating {}", directory.display()))?;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let temporary = directory.join(format!(
-        ".{ROSTER_FILE}.tmp-{}-{}",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&temporary, text).with_context(|| format!("writing {}", temporary.display()))?;
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        std::fs::remove_file(&temporary).ok();
-        return Err(error).with_context(|| format!("publishing {}", path.display()));
-    }
-    Ok(())
+    store
+        .replace(path, text.as_bytes())
+        .with_context(|| format!("publishing {}", path.display()))
 }
 
 #[cfg(test)]

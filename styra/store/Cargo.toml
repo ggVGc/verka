@@ -1,0 +1,16 @@
+[package]
+name = "styra-store"
+version.workspace = true
+edition.workspace = true
+description = "Durable workspace and session storage for Styra"
+
+[dependencies]
+anyhow.workspace = true
+protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

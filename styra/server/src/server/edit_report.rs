@@ -33,8 +33,6 @@ use crate::errand::{Errand, Resume};
 use crate::protocol::{AnswerValue, Contract, EditReport, EditReportFile, FileEditReport};
 use std::borrow::Cow;
 
-pub(crate) const EDIT_REPORT_FILE: &str = "edit-report.json";
-
 /// The most of one file's patch an errand is shown. The start of a long patch
 /// says enough for a few sentences about it.
 const PATCH_CHARS: usize = 12_000;
@@ -95,18 +93,20 @@ impl ServerState {
             return Err(error.context("could not describe the edits"));
         }
         let earlier = if keep_others {
-            read(&session.path)?.map_or_else(Vec::new, |report| report.files)
+            self.store()
+                .edit_report(&session.path)?
+                .map_or_else(Vec::new, |report| report.files)
         } else {
             Vec::new()
         };
         let report = EditReport {
-            generated_at_ms: journal::now_ms(),
+            generated_at_ms: styra_store::now_ms(),
             base: base.to_owned(),
             requested: files.len(),
             files: merged(earlier, files, described),
             failures: failures.iter().map(|error| format!("{error:#}")).collect(),
         };
-        store(&session.path, &report)?;
+        self.store().store_edit_report(&session.path, &report)?;
         Ok(report)
     }
 
@@ -120,10 +120,12 @@ impl ServerState {
         base: &str,
         files: &[EditReportFile],
     ) -> Result<HashMap<String, String>> {
-        let provider_session_id = journal::read_provider_session_id(&session.path)?
+        let provider_session_id = self
+            .store()
+            .read_provider_session_id(&session.path)?
             .context("the Session has no conversation to resume")?;
         ensure_native_session_exists(session.selection.provider, &provider_session_id)?;
-        let workspace = crate::workspace::get(&self.inner.store_root, &session.workspace_id)?;
+        let workspace = self.store().workspace(&session.workspace_id)?;
         let mut stored_checkout = self.session_checkout(&session.path, &workspace.id, id)?;
         let worktrees = self.launch_worktrees(&workspace, false, &mut stored_checkout)?;
         let checkout = match (&worktrees, &stored_checkout) {
@@ -157,7 +159,7 @@ impl ServerState {
     }
 
     pub(super) fn edit_report(&self, id: &str) -> Result<Option<EditReport>> {
-        read(&self.stored_summary(id)?.path)
+        self.store().edit_report(&self.stored_summary(id)?.path)
     }
 }
 
@@ -397,25 +399,6 @@ fn descriptions(answer: &str) -> Result<HashMap<String, String>> {
             .or_insert(location.description);
     }
     Ok(described)
-}
-
-fn store(session: &Path, report: &EditReport) -> Result<()> {
-    let path = session.join(EDIT_REPORT_FILE);
-    let temporary = session.join(format!(".edit-report-{}.json", uuid::Uuid::new_v4()));
-    std::fs::write(&temporary, serde_json::to_vec(report)?)
-        .with_context(|| format!("writing {}", temporary.display()))?;
-    std::fs::rename(&temporary, &path).with_context(|| format!("replacing {}", path.display()))
-}
-
-fn read(session: &Path) -> Result<Option<EditReport>> {
-    let path = session.join(EDIT_REPORT_FILE);
-    match std::fs::read(&path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
-            format!("reading the edit report at {}", path.display())
-        })?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
 }
 
 #[cfg(test)]

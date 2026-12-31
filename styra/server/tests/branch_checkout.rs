@@ -8,11 +8,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use styra_store::Store;
 
 use styra_server::agent::{MessageFormat, Profile, Provider, Selection};
 use styra_server::ensure_server;
 use styra_server::event::Protocol;
-use styra_server::journal::{self, Journal};
+
 use styra_server::protocol::{
     BranchCheckout, BranchHistory, CompletionState, InteractionActivity, InteractionActivityReason,
     LaunchPolicy, WorktreeCleanup,
@@ -75,8 +76,11 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     let host = root.join("project");
     repository(&host);
     let store = styra_server::paths::default_store().unwrap();
+    let storage = Store::filesystem(&store);
 
-    let workspace = styra_server::workspace::create(&store, &host, Some("work".into())).unwrap();
+    let workspace = storage
+        .create_workspace(&host, Some("work".into()), None)
+        .unwrap();
     let selection = Selection::new(Provider::Codex);
     let profile = Profile {
         name: "codex".into(),
@@ -88,14 +92,9 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         message_format: MessageFormat::CodexSubmission,
         single_turn: false,
     };
-    let (mut journal, source_id) = Journal::create_in_workspace(
-        &store,
-        &workspace.id,
-        &profile,
-        &selection,
-        Some("picker".into()),
-    )
-    .unwrap();
+    let (mut journal, source_id) = storage
+        .create_session(&workspace.id, &profile, &selection, Some("picker".into()))
+        .unwrap();
     journal
         .record_user_message("teach the picker to filter")
         .unwrap();
@@ -103,7 +102,9 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     drop(journal);
 
     let native_id = "branch-source";
-    journal::store_provider_session_id(&source_path, native_id).unwrap();
+    storage
+        .store_provider_session_id(&source_path, native_id)
+        .unwrap();
     let native = home.join(".codex/sessions/2026/08/21");
     std::fs::create_dir_all(&native).unwrap();
     std::fs::write(
@@ -115,7 +116,7 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     // The checkout the source works in, written the way a `W` press writes it:
     // a topic in front of the Session id, on a branch of the same name. Its own
     // commit is what tells a fork of this branch apart from a fork of `main`.
-    let worktrees = styra_server::workspace::worktrees_dir(&store, &workspace.id);
+    let worktrees = storage.worktrees_dir(&workspace.id);
     std::fs::create_dir_all(&worktrees).unwrap();
     let source_checkout = worktrees.join(format!("teach-the-picker-to-filter-{source_id}"));
     git(
@@ -134,19 +135,21 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     git(&source_checkout, &["commit", "-m", "filter the picker"]);
     let source_head = git(&source_checkout, &["rev-parse", "HEAD"]);
     assert_ne!(source_head, git(&host, &["rev-parse", "HEAD"]));
-    journal::store_session_checkout(&source_path, &Checkout::at(source_checkout.clone())).unwrap();
+    storage
+        .store_session_checkout(&source_path, &Checkout::at(source_checkout.clone()))
+        .unwrap();
     let launch = LaunchPolicy {
         writable_workspace: Some(false),
         ..LaunchPolicy::default()
     };
-    journal::store_session_launch(&source_path, &launch).unwrap();
+    storage.store_session_launch(&source_path, &launch).unwrap();
 
     let client = ensure_server(root.join("styra.sock")).expect("the daemon should start");
     let branched = client
         .branch_session(&source_id, None, BranchHistory::ThroughSelected, None)
         .expect("branching a stored Session");
     assert_eq!(
-        journal::read_session_launch(&branched.path).unwrap(),
+        storage.read_session_launch(&branched.path).unwrap(),
         Some(launch),
         "a branch keeps its source's launch policy"
     );
@@ -154,7 +157,8 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     assert_eq!(branched.name.as_deref(), Some("Branch: picker"));
 
     // The branch works somewhere of its own, under the topic it inherited.
-    let checkout = journal::read_session_checkout(&branched.path)
+    let checkout = storage
+        .read_session_checkout(&branched.path)
         .unwrap()
         .expect("a branch of a Session with a checkout has one");
     let path = checkout.path.clone().expect("the checkout was just made");
@@ -173,7 +177,7 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     assert_eq!(git(&path, &["rev-parse", "HEAD"]), source_head);
     // The branch has a first snapshot before it is ever resumed, but diff
     // mode measures from where it will be integrated: the source's branch.
-    let snapshots = journal::read_snapshots(&branched.path).unwrap();
+    let snapshots = storage.read_snapshots(&branched.path).unwrap();
     assert_eq!(snapshots.len(), 1);
     assert_eq!(snapshots[0].turn, Some(2));
     assert_eq!(
@@ -196,7 +200,9 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         name: None,
     };
     assert_eq!(
-        journal::replay(&branched.path, Protocol::CodexJsonl).unwrap(),
+        storage
+            .replay(&branched.path, Protocol::CodexJsonl)
+            .unwrap(),
         vec![
             marker.clone(),
             styra_server::event::AgentEvent::UserMessage {
@@ -208,7 +214,7 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
 
     // The source keeps everything it had: a branch takes a copy.
     assert_eq!(
-        journal::read_session_checkout(&source_path).unwrap(),
+        storage.read_session_checkout(&source_path).unwrap(),
         Some(Checkout::at(source_checkout.clone()))
     );
 
@@ -256,12 +262,12 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         .unwrap();
     assert_ne!(shared.id, source_id);
     assert_ne!(
-        journal::read_provider_session_id(&shared.path).unwrap(),
+        storage.read_provider_session_id(&shared.path).unwrap(),
         Some(native_id.into())
     );
     assert_eq!(
-        journal::read_session_checkout(&shared.path).unwrap(),
-        journal::read_session_checkout(&source_path).unwrap()
+        storage.read_session_checkout(&shared.path).unwrap(),
+        storage.read_session_checkout(&source_path).unwrap()
     );
     assert_eq!(
         git(&host, &["for-each-ref", "--format=%(refname)"]),
@@ -279,12 +285,13 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     let shared_row = client.load_interaction(&shared.id).unwrap().summary;
     assert_eq!(shared_row.workspace, source_checkout);
     assert_eq!(shared_row.origin.unwrap().session_id, source_id);
-    assert!(journal::replay(&shared.path, Protocol::CodexJsonl).unwrap().iter().any(|event| {
+    assert!(storage.replay(&shared.path, Protocol::CodexJsonl).unwrap().iter().any(|event| {
         matches!(event, styra_server::event::AgentEvent::UserMessage { text } if text == "teach the picker to filter")
     }));
 
     // Selecting one message still shares today's files; it only narrows history.
-    let at_ms = journal::replay_raw(&source_path)
+    let at_ms = storage
+        .replay_raw(&source_path)
         .unwrap()
         .into_iter()
         .find(|line| line.text == "teach the picker to filter")
@@ -313,7 +320,8 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         "unfinished edits\n"
     );
     assert_eq!(
-        journal::replay(&selected.path, Protocol::CodexJsonl)
+        storage
+            .replay(&selected.path, Protocol::CodexJsonl)
             .unwrap()
             .iter()
             .filter(|event| matches!(event, styra_server::event::AgentEvent::UserMessage { .. }))
@@ -351,7 +359,8 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
             Some(BranchCheckout::ShareSource),
         )
         .unwrap();
-    let restored_checkout = journal::read_session_checkout(&restored.path)
+    let restored_checkout = storage
+        .read_session_checkout(&restored.path)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -376,27 +385,21 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
 
     // Sources in the ordinary Workspace preserve the old default and can
     // explicitly opt into a new worktree as well.
-    let (mut ordinary_journal, ordinary_id) = Journal::create_in_workspace(
-        &store,
-        &workspace.id,
-        &profile,
-        &selection,
-        Some("ordinary".into()),
-    )
-    .unwrap();
+    let (mut ordinary_journal, ordinary_id) = storage
+        .create_session(&workspace.id, &profile, &selection, Some("ordinary".into()))
+        .unwrap();
     ordinary_journal
         .record_user_message("teach the picker to filter")
         .unwrap();
     let ordinary_path = ordinary_journal.path().parent().unwrap().to_path_buf();
     drop(ordinary_journal);
-    journal::store_provider_session_id(&ordinary_path, native_id).unwrap();
+    storage
+        .store_provider_session_id(&ordinary_path, native_id)
+        .unwrap();
     let ordinary = client
         .branch_session(&ordinary_id, None, BranchHistory::ThroughSelected, None)
         .unwrap();
-    assert_eq!(
-        journal::read_session_checkout(&ordinary.path).unwrap(),
-        None
-    );
+    assert_eq!(storage.read_session_checkout(&ordinary.path).unwrap(), None);
     assert_eq!(
         client
             .load_interaction(&ordinary.id)
@@ -415,7 +418,8 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
             Some(BranchCheckout::NewWorktree),
         )
         .unwrap();
-    let isolated_checkout = journal::read_session_checkout(&isolated.path)
+    let isolated_checkout = storage
+        .read_session_checkout(&isolated.path)
         .unwrap()
         .unwrap();
     let isolated_path = isolated_checkout.path.unwrap();

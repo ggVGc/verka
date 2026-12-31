@@ -515,12 +515,12 @@ fn the_same_window_name_on_two_providers_is_announced_once_each() {
 fn readings_outlive_the_daemon_that_saw_them() {
     let store = temp_dir("durable");
     {
-        let log = QuotaLog::open(&store);
+        let log = QuotaLog::open(&Store::filesystem(&store));
         log.observe("s-1", Provider::Claude, 1_000, CLAUDE_WARNING);
         log.observe("s-2", Provider::Codex, 2_000, CODEX_USAGE);
         assert_eq!(log.entries().len(), 3);
     }
-    let reopened = QuotaLog::open(&store);
+    let reopened = QuotaLog::open(&Store::filesystem(&store));
     let entries = reopened.entries();
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].provider, Provider::Claude);
@@ -528,7 +528,10 @@ fn readings_outlive_the_daemon_that_saw_them() {
     assert_eq!(entries[2].provider, Provider::Codex);
     // Still one log, so a reading seen after the restart joins the rest.
     reopened.observe("s-3", Provider::Claude, 3_000, CLAUDE_REJECTED);
-    assert_eq!(QuotaLog::open(&store).entries().len(), 4);
+    assert_eq!(
+        QuotaLog::open(&Store::filesystem(&store)).entries().len(),
+        4
+    );
     std::fs::remove_dir_all(&store).ok();
 }
 
@@ -546,7 +549,7 @@ fn a_damaged_stored_log_costs_only_the_lines_that_are_damaged() {
         ),
     )
     .unwrap();
-    let entries = QuotaLog::open(&store).entries();
+    let entries = QuotaLog::open(&Store::filesystem(&store)).entries();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[1].provider, Provider::Codex);
     std::fs::remove_dir_all(&store).ok();
@@ -741,12 +744,12 @@ fn each_provider_window_comes_back_on_its_own() {
 fn a_stored_rejection_is_not_waited_for_by_the_next_run() {
     let store = temp_dir("reopened-rejection");
     {
-        let log = QuotaLog::open(&store);
+        let log = QuotaLog::open(&Store::filesystem(&store));
         log.observe("s-1", Provider::Claude, 1, CLAUDE_REJECTED);
         assert!(log.is_awaiting_reset());
     }
 
-    let reopened = QuotaLog::open(&store);
+    let reopened = QuotaLog::open(&Store::filesystem(&store));
 
     assert!(!reopened.is_awaiting_reset());
     assert!(reopened.resets(u64::MAX).is_empty());

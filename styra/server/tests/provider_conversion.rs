@@ -4,8 +4,9 @@
 use styra_server::agent::{Provider, Selection};
 use styra_server::ensure_server;
 use styra_server::event::Protocol;
-use styra_server::journal::{self, Journal};
+
 use styra_server::protocol::{BranchHistory, CompletionState};
+use styra_store::Store;
 
 mod support;
 use support::provider_conversion::{scratch, stored_claude_session};
@@ -17,14 +18,17 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
     let host = root.join("project");
     std::fs::create_dir_all(&host).unwrap();
     let store = styra_server::paths::default_store().unwrap();
+    let storage = Store::filesystem(&store);
 
-    let workspace = styra_server::workspace::create(&store, &host, Some("work".into())).unwrap();
+    let workspace = storage
+        .create_workspace(&host, Some("work".into()), None)
+        .unwrap();
     let (source_id, source_path) = stored_claude_session(&store, &workspace.id, &home);
 
     // Nothing is finished with yet, and neither switching nor branching
     // changes that.
     assert_eq!(
-        journal::read_session_completed(&source_path).unwrap(),
+        storage.read_session_completed(&source_path).unwrap(),
         CompletionState::Active
     );
 
@@ -39,11 +43,13 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
     assert_eq!(converted.workspace_id, workspace.id);
     assert!(converted.origin.is_none());
     assert_eq!(
-        journal::read_session_completed(&source_path).unwrap(),
+        storage.read_session_completed(&source_path).unwrap(),
         CompletionState::Active
     );
     assert_eq!(client.list_sessions(&workspace.id).unwrap().len(), 1);
-    let replay = journal::replay(&source_path, Protocol::CodexAppServer).unwrap();
+    let replay = storage
+        .replay(&source_path, Protocol::CodexAppServer)
+        .unwrap();
     assert!(replay.iter().any(|event| matches!(event,
         styra_server::event::AgentEvent::ProviderChanged { from, to, .. }
             if from == "claude" && to == "codex")));
@@ -54,7 +60,7 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
         replay.iter().any(|event| matches!(event,
         styra_server::event::AgentEvent::AgentMessage { text } if text == "the lockfile is stale"))
     );
-    Journal::open(&source_path)
+    storage.open_journal(&source_path)
         .unwrap()
         .record_agent_line(
             r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m2","text":"codex answer"}}}"#,
@@ -63,7 +69,7 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
     let converted_back = client.convert_session_provider(&source_id).unwrap();
     assert_eq!(converted_back.id, source_id);
     assert_eq!(converted_back.selection.provider, Provider::Claude);
-    let replay = journal::replay(&source_path, Protocol::ClaudeJsonl).unwrap();
+    let replay = storage.replay(&source_path, Protocol::ClaudeJsonl).unwrap();
     assert_eq!(
         replay
             .iter()
@@ -97,7 +103,7 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
         .expect_err("conflicting providers must fail before changing the source");
     assert!(error.to_string().contains("target provider"), "{error:#}");
     assert_eq!(
-        journal::read_session_completed(&source_path).unwrap(),
+        storage.read_session_completed(&source_path).unwrap(),
         CompletionState::Active
     );
 
@@ -124,7 +130,7 @@ fn switching_provider_retains_the_session_and_records_the_boundary() {
     // A branch is a separate conversation whatever its provider: the source
     // stays as usable as it was.
     assert_eq!(
-        journal::read_session_completed(&source_path).unwrap(),
+        storage.read_session_completed(&source_path).unwrap(),
         CompletionState::Active
     );
 

@@ -1,10 +1,12 @@
 use super::*;
+use std::fs::OpenOptions;
 
 #[test]
 fn latest_user_message_time_ignores_agent_output_and_survives_reopening() {
     let dir = temp_dir("last-user-message");
-    let mut journal = Journal::create(&dir).unwrap();
-    assert_eq!(last_user_message_at_ms(&dir).unwrap(), 0);
+    let storage = Store::filesystem(&dir);
+    let mut journal = storage.create_journal(&dir).unwrap();
+    assert_eq!(storage.last_user_message_at_ms(&dir).unwrap(), 0);
     journal
         .write(&Record::User {
             at_ms: 100,
@@ -25,33 +27,46 @@ fn latest_user_message_time_ignores_agent_output_and_survives_reopening() {
         })
         .unwrap();
     drop(journal);
-    let _reopened = Journal::open(&dir).unwrap();
-    assert_eq!(last_user_message_at_ms(&dir).unwrap(), 200);
+    let _reopened = storage.open_journal(&dir).unwrap();
+    assert_eq!(storage.last_user_message_at_ms(&dir).unwrap(), 200);
 }
 
 #[test]
 fn a_journal_ends_mid_turn_until_the_turn_it_started_completes() {
     let dir = temp_dir("mid-turn");
+    let storage = Store::filesystem(&dir);
     std::fs::write(
         dir.join(SESSION_META_FILE),
         r#"{"workspace_id":"w-1","protocol":"claude-jsonl","command":"claude",
                 "selection":{"provider":"claude","model":"sonnet","effort":"medium"}}"#,
     )
     .unwrap();
-    let mut journal = Journal::create(&dir).unwrap();
-    assert!(!ends_mid_turn(&dir).unwrap(), "nothing has been sent");
+    let mut journal = storage.create_journal(&dir).unwrap();
+    assert!(
+        !storage.ends_mid_turn(&dir).unwrap(),
+        "nothing has been sent"
+    );
     journal.record_user_message("first").unwrap();
-    assert!(ends_mid_turn(&dir).unwrap(), "the message started a turn");
+    assert!(
+        storage.ends_mid_turn(&dir).unwrap(),
+        "the message started a turn"
+    );
     journal
         .record_agent_line(r#"{"type":"assistant","message":{"content":[]}}"#)
         .unwrap();
-    assert!(ends_mid_turn(&dir).unwrap(), "output is not an ending");
+    assert!(
+        storage.ends_mid_turn(&dir).unwrap(),
+        "output is not an ending"
+    );
     journal
         .record_agent_line(r#"{"type":"result","subtype":"success","usage":{}}"#)
         .unwrap();
-    assert!(!ends_mid_turn(&dir).unwrap(), "the turn completed");
+    assert!(!storage.ends_mid_turn(&dir).unwrap(), "the turn completed");
     journal.record_user_message("second").unwrap();
-    assert!(ends_mid_turn(&dir).unwrap(), "the next turn has no ending");
+    assert!(
+        storage.ends_mid_turn(&dir).unwrap(),
+        "the next turn has no ending"
+    );
 }
 
 /// Keeps existing path-based fixtures convenient while owning their cleanup.
@@ -85,8 +100,9 @@ fn temp_dir(tag: &str) -> TestDirectory {
 #[test]
 fn records_replay_in_receive_order_with_interleaved_turns() {
     let dir = temp_dir("order");
+    let storage = Store::filesystem(&dir);
     {
-        let mut journal = Journal::create(&dir).unwrap();
+        let mut journal = storage.create_journal(&dir).unwrap();
         journal.record_user_message("do the thing").unwrap();
         journal
             .record_agent_line(
@@ -96,7 +112,7 @@ fn records_replay_in_receive_order_with_interleaved_turns() {
         journal.record_user_message("thanks").unwrap();
     }
 
-    let events = replay(&dir, Protocol::CodexJsonl).unwrap();
+    let events = storage.replay(&dir, Protocol::CodexJsonl).unwrap();
     assert_eq!(
         events,
         vec![
@@ -116,8 +132,9 @@ fn records_replay_in_receive_order_with_interleaved_turns() {
 #[test]
 fn a_model_change_replays_in_place_among_the_turns() {
     let dir = temp_dir("model-change");
+    let storage = Store::filesystem(&dir);
     {
-        let mut journal = Journal::create(&dir).unwrap();
+        let mut journal = storage.create_journal(&dir).unwrap();
         journal.record_user_message("start on sonnet").unwrap();
         // Model alone moved: the effort stays out of the record, so the
         // replayed line can say it did not change.
@@ -127,7 +144,7 @@ fn a_model_change_replays_in_place_among_the_turns() {
         journal.record_user_message("now the hard part").unwrap();
     }
 
-    let events = replay(&dir, Protocol::ClaudeJsonl).unwrap();
+    let events = storage.replay(&dir, Protocol::ClaudeJsonl).unwrap();
     assert_eq!(
         events,
         vec![
@@ -146,21 +163,22 @@ fn a_model_change_replays_in_place_among_the_turns() {
 
     // It is a host-side record, not a wire line, so the raw view of the
     // session shows only what actually crossed the pipe.
-    let raw = replay_raw(&dir).unwrap();
+    let raw = storage.replay_raw(&dir).unwrap();
     assert_eq!(raw.len(), 2);
 }
 
 #[test]
 fn agent_lines_are_stored_verbatim() {
     let dir = temp_dir("verbatim");
+    let storage = Store::filesystem(&dir);
     let raw = r#"{"type":"turn.completed","usage":{"input_tokens":5}}"#;
     {
-        let mut journal = Journal::create(&dir).unwrap();
+        let mut journal = storage.create_journal(&dir).unwrap();
         journal.record_agent_line(raw).unwrap();
     }
     // Verbatim means the raw line round-trips: replaying it decodes to
     // exactly what decoding the original line directly produces.
-    let events = replay(&dir, Protocol::CodexJsonl).unwrap();
+    let events = storage.replay(&dir, Protocol::CodexJsonl).unwrap();
     assert_eq!(events, vec![decode_line(Protocol::CodexJsonl, raw)]);
 }
 
@@ -170,8 +188,9 @@ fn agent_lines_are_stored_verbatim() {
 #[test]
 fn the_last_directory_the_agent_reported_is_the_one_read_back() {
     let dir = temp_dir("reported-cwd");
+    let storage = Store::filesystem(&dir);
     {
-        let mut journal = Journal::create(&dir).unwrap();
+        let mut journal = storage.create_journal(&dir).unwrap();
         journal
             .record_agent_line(r#"{"type":"system","subtype":"init","cwd":"/workspace"}"#)
             .unwrap();
@@ -188,7 +207,9 @@ fn the_last_directory_the_agent_reported_is_the_one_read_back() {
     }
 
     assert_eq!(
-        last_reported_cwd(&dir, Protocol::ClaudeJsonl).unwrap(),
+        storage
+            .last_reported_cwd(&dir, Protocol::ClaudeJsonl)
+            .unwrap(),
         Some("/workspace/.worktrees/audio".to_owned())
     );
 }
@@ -201,8 +222,9 @@ fn the_last_directory_the_agent_reported_is_the_one_read_back() {
 #[test]
 fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn() {
     let dir = temp_dir("reported-cwd-mid-turn");
+    let storage = Store::filesystem(&dir);
     {
-        let mut journal = Journal::create(&dir).unwrap();
+        let mut journal = storage.create_journal(&dir).unwrap();
         journal
             .record_agent_line(r#"{"type":"system","subtype":"init","cwd":"/workspace"}"#)
             .unwrap();
@@ -215,7 +237,9 @@ fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn()
     }
 
     assert_eq!(
-        last_reported_cwd(&dir, Protocol::ClaudeJsonl).unwrap(),
+        storage
+            .last_reported_cwd(&dir, Protocol::ClaudeJsonl)
+            .unwrap(),
         Some("/workspace/.worktrees/audio".to_owned())
     );
 }
@@ -223,8 +247,9 @@ fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn()
 #[test]
 fn restored_replay_matches_separate_views_with_malformed_and_converted_history() {
     let source = temp_dir("restored-source");
+    let storage = Store::filesystem(&source);
     {
-        let mut journal = Journal::create(&source).unwrap();
+        let mut journal = storage.create_journal(&source).unwrap();
         journal
             .record_agent_line(
                 r#"{"type":"session_meta","payload":{"cwd":"/workspace/crates/ui"}}"#,
@@ -233,7 +258,7 @@ fn restored_replay_matches_separate_views_with_malformed_and_converted_history()
     }
     let branch = temp_dir("restored-branch");
     {
-        let mut journal = Journal::create(&branch).unwrap();
+        let mut journal = storage.create_journal(&branch).unwrap();
         journal
             .copy_branch_from(
                 &source,
@@ -254,7 +279,9 @@ fn restored_replay_matches_separate_views_with_malformed_and_converted_history()
         .write_all(b"broken journal record\n")
         .unwrap();
 
-    let restored = replay_restored(&branch, Protocol::ClaudeJsonl).unwrap();
+    let restored = storage
+        .replay_restored(&branch, Protocol::ClaudeJsonl)
+        .unwrap();
     // Copied Codex history must supply the cwd even in a Claude session.
     assert_eq!(
         restored.last_reported_cwd.as_deref(),
@@ -262,21 +289,24 @@ fn restored_replay_matches_separate_views_with_malformed_and_converted_history()
     );
     assert_eq!(
         restored.events,
-        replay(&branch, Protocol::ClaudeJsonl).unwrap()
+        storage.replay(&branch, Protocol::ClaudeJsonl).unwrap()
     );
-    assert_eq!(restored.raw, replay_raw(&branch).unwrap());
+    assert_eq!(restored.raw, storage.replay_raw(&branch).unwrap());
     assert_eq!(
         restored.last_reported_cwd,
-        last_reported_cwd(&branch, Protocol::ClaudeJsonl).unwrap()
+        storage
+            .last_reported_cwd(&branch, Protocol::ClaudeJsonl)
+            .unwrap()
     );
 }
 
 #[test]
 fn a_branch_replays_seed_history_with_its_original_protocol() {
     let source = temp_dir("branch-source");
+    let storage = Store::filesystem(&source);
     let destination = temp_dir("branch-destination");
     {
-        let mut journal = Journal::create(&source).unwrap();
+        let mut journal = storage.create_journal(&source).unwrap();
         journal.record_user_message("old question").unwrap();
         journal
                 .record_agent_line(
@@ -285,7 +315,7 @@ fn a_branch_replays_seed_history_with_its_original_protocol() {
                 .unwrap();
     }
     {
-        let mut journal = Journal::create(&destination).unwrap();
+        let mut journal = storage.create_journal(&destination).unwrap();
         journal
             .copy_branch_from(
                 &source,
@@ -302,7 +332,9 @@ fn a_branch_replays_seed_history_with_its_original_protocol() {
     }
 
     assert_eq!(
-        replay(&destination, Protocol::CodexAppServer).unwrap(),
+        storage
+            .replay(&destination, Protocol::CodexAppServer)
+            .unwrap(),
         vec![
             AgentEvent::UserMessage {
                 text: "old question".into()
@@ -350,7 +382,9 @@ fn branches_copy_the_requested_history_at_the_cutoff() {
         std::fs::create_dir(&destination).unwrap();
         std::fs::write(source.join(JOURNAL_FILE), records).unwrap();
         {
-            let mut journal = Journal::create(&destination).unwrap();
+            let mut journal = Store::filesystem(&destination)
+                .create_journal(&destination)
+                .unwrap();
             journal
                 .copy_branch_from(&source, Protocol::ClaudeJsonl, Some(cutoff), history)
                 .unwrap();
@@ -364,7 +398,9 @@ fn branches_copy_the_requested_history_at_the_cutoff() {
             })
             .collect();
         assert_eq!(
-            replay(&destination, Protocol::CodexAppServer).unwrap(),
+            Store::filesystem(&destination)
+                .replay(&destination, Protocol::CodexAppServer)
+                .unwrap(),
             expected,
             "{case}"
         );
@@ -379,6 +415,7 @@ fn branches_copy_the_requested_history_at_the_cutoff() {
 #[test]
 fn branching_a_branch_inside_its_inherited_history_copies_the_selected_entry() {
     let source = temp_dir("branch-of-branch-source");
+    let storage = Store::filesystem(&source);
     std::fs::write(
             source.join(JOURNAL_FILE),
             concat!(
@@ -397,12 +434,13 @@ fn branching_a_branch_inside_its_inherited_history_copies_the_selected_entry() {
     ] {
         let destination = temp_dir("branch-of-branch-destination");
         {
-            let mut journal = Journal::create(&destination).unwrap();
+            let mut journal = storage.create_journal(&destination).unwrap();
             journal
                 .copy_branch_from(&source, Protocol::ClaudeJsonl, Some(10), history)
                 .unwrap();
         }
-        let messages: Vec<_> = replay(&destination, Protocol::ClaudeJsonl)
+        let messages: Vec<_> = storage
+            .replay(&destination, Protocol::ClaudeJsonl)
             .unwrap()
             .into_iter()
             .filter_map(|event| match event {
@@ -422,6 +460,7 @@ fn branching_a_branch_inside_its_inherited_history_copies_the_selected_entry() {
 #[test]
 fn a_branch_point_names_the_operator_message_it_lands_on() {
     let directory = temp_dir("branch-point-operator-message");
+    let storage = Store::filesystem(&directory);
     std::fs::write(
             directory.join(JOURNAL_FILE),
             concat!(
@@ -435,25 +474,32 @@ fn a_branch_point_names_the_operator_message_it_lands_on() {
         .unwrap();
 
     assert_eq!(
-        operator_message_at(&directory, 10).unwrap().as_deref(),
+        storage
+            .operator_message_at(&directory, 10)
+            .unwrap()
+            .as_deref(),
         Some("first")
     );
-    assert_eq!(operator_message_at(&directory, 20).unwrap(), None);
+    assert_eq!(storage.operator_message_at(&directory, 20).unwrap(), None);
     // Past the operator's message and its branch marker, but before the
     // reply: still their message.
     assert_eq!(
-        operator_message_at(&directory, 35).unwrap().as_deref(),
+        storage
+            .operator_message_at(&directory, 35)
+            .unwrap()
+            .as_deref(),
         Some("try again")
     );
-    assert_eq!(operator_message_at(&directory, 40).unwrap(), None);
-    assert_eq!(operator_message_at(&directory, 5).unwrap(), None);
+    assert_eq!(storage.operator_message_at(&directory, 40).unwrap(), None);
+    assert_eq!(storage.operator_message_at(&directory, 5).unwrap(), None);
 }
 
 #[test]
 fn a_branch_marker_replays_as_a_link_to_the_other_session() {
     let directory = temp_dir("branch-marker");
+    let storage = Store::filesystem(&directory);
     {
-        let mut journal = Journal::create(&directory).unwrap();
+        let mut journal = storage.create_journal(&directory).unwrap();
         journal
             .record_branch(BranchDirection::From, "styra-source")
             .unwrap();
@@ -461,7 +507,7 @@ fn a_branch_marker_replays_as_a_link_to_the_other_session() {
     }
 
     assert_eq!(
-        replay(&directory, Protocol::ClaudeJsonl).unwrap(),
+        storage.replay(&directory, Protocol::ClaudeJsonl).unwrap(),
         vec![
             AgentEvent::Branched {
                 direction: BranchDirection::From,
@@ -475,7 +521,7 @@ fn a_branch_marker_replays_as_a_link_to_the_other_session() {
     );
     // A marker is not a wire line, so it stays out of the raw view; only
     // the operator's message is there.
-    let raw = replay_raw(&directory).unwrap();
+    let raw = storage.replay_raw(&directory).unwrap();
     assert_eq!(raw.len(), 1);
     assert_eq!(raw[0].text, "carry on here");
 }
@@ -486,6 +532,7 @@ fn a_branch_marker_replays_as_a_link_to_the_other_session() {
 #[test]
 fn a_selected_only_branch_never_resolves_to_a_branch_marker() {
     let source = temp_dir("branch-marker-source");
+    let storage = Store::filesystem(&source);
     let destination = temp_dir("branch-marker-destination");
     std::fs::write(
             source.join(JOURNAL_FILE),
@@ -497,7 +544,7 @@ fn a_selected_only_branch_never_resolves_to_a_branch_marker() {
         )
         .unwrap();
     {
-        let mut journal = Journal::create(&destination).unwrap();
+        let mut journal = storage.create_journal(&destination).unwrap();
         journal
             .copy_branch_from(
                 &source,
@@ -509,7 +556,7 @@ fn a_selected_only_branch_never_resolves_to_a_branch_marker() {
     }
 
     assert_eq!(
-        replay(&destination, Protocol::ClaudeJsonl).unwrap(),
+        storage.replay(&destination, Protocol::ClaudeJsonl).unwrap(),
         vec![AgentEvent::UserMessage {
             text: "selected".into()
         }]
@@ -546,12 +593,14 @@ fn workspace_session(
     let root = directory.path().join("store");
     let host = directory.path().join("host");
     std::fs::create_dir(&host).unwrap();
-    let workspace = crate::workspace::create(&root, &host, workspace_name).unwrap();
+    let workspace = Store::filesystem(&root)
+        .create_workspace(&host, workspace_name, None)
+        .unwrap();
     let profile = test_profile("codex", Protocol::CodexJsonl);
     let selection = crate::agent::Selection::new(crate::agent::Provider::Codex);
-    let (journal, id) =
-        Journal::create_in_workspace(&root, &workspace.id, &profile, &selection, session_name)
-            .unwrap();
+    let (journal, id) = Store::filesystem(&root)
+        .create_session(&workspace.id, &profile, &selection, session_name)
+        .unwrap();
     SessionFixture {
         host,
         journal,
@@ -568,20 +617,48 @@ fn workspace_sessions_are_nested_and_record_their_owner() {
     let directory = fixture.journal.path().parent().unwrap();
     assert_eq!(
         directory,
-        crate::workspace::sessions_dir(&fixture.root, &fixture.workspace.id).join(&fixture.id)
+        fixture
+            .journal
+            .store
+            .sessions_dir(&fixture.workspace.id)
+            .join(&fixture.id)
     );
     assert_eq!(
-        read_session_workspace_id(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_workspace_id(directory)
+            .unwrap(),
         fixture.workspace.id
     );
-    assert_eq!(read_provider_session_id(directory).unwrap(), None);
-    store_provider_session_id(directory, "provider-1").unwrap();
     assert_eq!(
-        read_provider_session_id(directory).unwrap().as_deref(),
+        fixture
+            .journal
+            .store
+            .read_provider_session_id(directory)
+            .unwrap(),
+        None
+    );
+    fixture
+        .journal
+        .store
+        .store_provider_session_id(directory, "provider-1")
+        .unwrap();
+    assert_eq!(
+        fixture
+            .journal
+            .store
+            .read_provider_session_id(directory)
+            .unwrap()
+            .as_deref(),
         Some("provider-1")
     );
 
-    let sessions = list_workspace_sessions(&fixture.root, &fixture.workspace.id).unwrap();
+    let sessions = fixture
+        .journal
+        .store
+        .list_workspace_sessions(&fixture.workspace.id)
+        .unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, fixture.id);
     assert_eq!(sessions[0].workspace_id, fixture.workspace.id);
@@ -590,7 +667,10 @@ fn workspace_sessions_are_nested_and_record_their_owner() {
         crate::agent::Selection::new(crate::agent::Provider::Codex)
     );
     assert_eq!(
-        crate::workspace::get(&fixture.root, &fixture.workspace.id)
+        fixture
+            .journal
+            .store
+            .workspace(&fixture.workspace.id)
             .unwrap()
             .session_count,
         1
@@ -603,20 +683,22 @@ fn workspace_sessions_are_nested_and_record_their_owner() {
 #[test]
 fn a_turn_is_bracketed_by_the_snapshots_around_it() {
     let directory = temp_dir("snapshot-turns");
+    let storage = Store::filesystem(&directory);
     let take = |moment, turn| {
-        append_snapshot(
-            &directory,
-            SnapshotState {
-                moment,
-                turn: Some(turn),
-                checkout: directory.clone(),
-                branch: None,
-                commit: Some(format!("{moment:?}-{turn}")),
-                diff: None,
-            },
-        )
-        .unwrap()
-        .sequence
+        storage
+            .append_snapshot(
+                &directory,
+                SnapshotState {
+                    moment,
+                    turn: Some(turn),
+                    checkout: directory.clone(),
+                    branch: None,
+                    commit: Some(format!("{moment:?}-{turn}")),
+                    diff: None,
+                },
+            )
+            .unwrap()
+            .sequence
     };
     use SnapshotMoment::{BeforeMessage, TurnEnded};
     // Snapshots turned on in the middle of turn 1.
@@ -625,12 +707,12 @@ fn a_turn_is_bracketed_by_the_snapshots_around_it() {
     take(BeforeMessage, 3);
     take(TurnEnded, 3);
 
-    let pair = |turn| match turn_snapshots(&directory, turn).unwrap() {
+    let pair = |turn| match storage.turn_snapshots(&directory, turn).unwrap() {
         Some(TurnSnapshots::Ended(start, end)) => Some((start.sequence, end.sequence)),
         Some(TurnSnapshots::Running(_)) => panic!("turn {turn} has ended"),
         None => None,
     };
-    let running = |turn| match turn_snapshots(&directory, turn).unwrap() {
+    let running = |turn| match storage.turn_snapshots(&directory, turn).unwrap() {
         Some(TurnSnapshots::Running(from)) => Some(from.sequence),
         _ => None,
     };
@@ -646,7 +728,7 @@ fn a_turn_is_bracketed_by_the_snapshots_around_it() {
     assert_eq!(running(4), Some(5), "from its own message's snapshot");
     take(BeforeMessage, 5);
     assert_eq!(
-        turn_snapshots(&directory, 4).unwrap(),
+        storage.turn_snapshots(&directory, 4).unwrap(),
         None,
         "a later turn has started, so turn 4's end was never recorded"
     );
@@ -670,38 +752,52 @@ fn snapshots_are_stored_with_the_session_and_appended_in_order() {
     let fixture = workspace_session(Some("work".into()), None);
     let directory = fixture.journal.path().parent().unwrap();
 
-    assert!(read_snapshots(directory).unwrap().is_empty());
+    assert!(fixture
+        .journal
+        .store
+        .read_snapshots(directory)
+        .unwrap()
+        .is_empty());
 
-    let clean = append_snapshot(
-        directory,
-        SnapshotState {
-            moment: SnapshotMoment::BeforeMessage,
-            turn: Some(1),
-            checkout: fixture.host.clone(),
-            branch: Some("main".into()),
-            commit: Some("abc".into()),
-            diff: None,
-        },
-    )
-    .unwrap();
-    let dirty = append_snapshot(
-        directory,
-        SnapshotState {
-            moment: SnapshotMoment::BeforeMessage,
-            turn: Some(1),
-            checkout: fixture.host.clone(),
-            branch: None,
-            commit: Some("abc".into()),
-            diff: Some(b"diff --git a/x b/x\n".to_vec()),
-        },
-    )
-    .unwrap();
+    let clean = fixture
+        .journal
+        .store
+        .append_snapshot(
+            directory,
+            SnapshotState {
+                moment: SnapshotMoment::BeforeMessage,
+                turn: Some(1),
+                checkout: fixture.host.clone(),
+                branch: Some("main".into()),
+                commit: Some("abc".into()),
+                diff: None,
+            },
+        )
+        .unwrap();
+    let dirty = fixture
+        .journal
+        .store
+        .append_snapshot(
+            directory,
+            SnapshotState {
+                moment: SnapshotMoment::BeforeMessage,
+                turn: Some(1),
+                checkout: fixture.host.clone(),
+                branch: None,
+                commit: Some("abc".into()),
+                diff: Some(b"diff --git a/x b/x\n".to_vec()),
+            },
+        )
+        .unwrap();
 
     assert_eq!((clean.sequence, clean.diff.as_ref()), (1, None));
     assert_eq!(dirty.sequence, 2);
     let diff = directory.join(dirty.diff.as_ref().unwrap());
     assert_eq!(std::fs::read(diff).unwrap(), b"diff --git a/x b/x\n");
-    assert_eq!(read_snapshots(directory).unwrap(), vec![clean, dirty]);
+    assert_eq!(
+        fixture.journal.store.read_snapshots(directory).unwrap(),
+        vec![clean, dirty]
+    );
 
     // The last snapshot is compared to the byte, diff and all.
     let same = |diff: &[u8]| SnapshotState {
@@ -712,11 +808,23 @@ fn snapshots_are_stored_with_the_session_and_appended_in_order() {
         commit: Some("abc".into()),
         diff: Some(diff.to_vec()),
     };
-    assert!(unchanged_since_last_snapshot(directory, &same(b"diff --git a/x b/x\n")).unwrap());
-    assert!(!unchanged_since_last_snapshot(directory, &same(b"diff --git a/y b/y\n")).unwrap());
+    assert!(fixture
+        .journal
+        .store
+        .unchanged_since_last_snapshot(directory, &same(b"diff --git a/x b/x\n"))
+        .unwrap());
+    assert!(!fixture
+        .journal
+        .store
+        .unchanged_since_last_snapshot(directory, &same(b"diff --git a/y b/y\n"))
+        .unwrap());
     let mut clean_again = same(b"");
     clean_again.diff = None;
-    assert!(!unchanged_since_last_snapshot(directory, &clean_again).unwrap());
+    assert!(!fixture
+        .journal
+        .store
+        .unchanged_since_last_snapshot(directory, &clean_again)
+        .unwrap());
 }
 
 /// The contract outlives the interaction that used it: an answer can be
@@ -727,26 +835,58 @@ fn the_last_typed_turns_contract_is_stored_with_the_session() {
     let fixture = workspace_session(Some("work".into()), None);
     let directory = fixture.journal.path().parent().unwrap();
 
-    assert_eq!(read_session_contract(directory).unwrap(), None);
-    store_session_contract(directory, Contract::Files).unwrap();
     assert_eq!(
-        read_session_contract(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_contract(directory)
+            .unwrap(),
+        None
+    );
+    fixture
+        .journal
+        .store
+        .store_session_contract(directory, Contract::Files)
+        .unwrap();
+    assert_eq!(
+        fixture
+            .journal
+            .store
+            .read_session_contract(directory)
+            .unwrap(),
         Some(Contract::Files)
     );
     // A session mixes typed turns freely; the answer belongs to the last
     // question asked, not the first.
-    store_session_contract(directory, Contract::Json).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_contract(directory, Contract::Json)
+        .unwrap();
     assert_eq!(
-        read_session_contract(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_contract(directory)
+            .unwrap(),
         Some(Contract::Json)
     );
     // Recording a contract must not disturb the rest of the metadata.
     assert_eq!(
-        read_session_workspace_id(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_workspace_id(directory)
+            .unwrap(),
         fixture.workspace.id
     );
     assert_eq!(
-        read_session_meta(directory).unwrap().protocol,
+        fixture
+            .journal
+            .store
+            .read_session_meta(directory)
+            .unwrap()
+            .protocol,
         Protocol::CodexJsonl
     );
 }
@@ -759,23 +899,47 @@ fn committing_each_turn_defaults_to_the_checkout_and_is_stored_with_the_session(
     let fixture = workspace_session(Some("work".into()), None);
     let directory = fixture.journal.path().parent().unwrap();
 
-    let stored = read_session_auto_commit(directory).unwrap();
+    let stored = fixture
+        .journal
+        .store
+        .read_session_auto_commit(directory)
+        .unwrap();
     assert_eq!(stored, None);
     assert!(resolve_auto_commit(stored, true), "on in a linked checkout");
     assert!(!resolve_auto_commit(stored, false), "off in the Workspace");
 
-    store_session_auto_commit(directory, false).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_auto_commit(directory, false)
+        .unwrap();
     assert!(!resolve_auto_commit(
-        read_session_auto_commit(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_auto_commit(directory)
+            .unwrap(),
         true
     ));
-    store_session_auto_commit(directory, true).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_auto_commit(directory, true)
+        .unwrap();
     assert!(resolve_auto_commit(
-        read_session_auto_commit(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_auto_commit(directory)
+            .unwrap(),
         false
     ));
     assert_eq!(
-        read_session_workspace_id(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_workspace_id(directory)
+            .unwrap(),
         fixture.workspace.id
     );
 }
@@ -790,20 +954,53 @@ fn keeping_at_it_after_a_rate_limit_is_stored_with_the_session() {
     let directory = fixture.journal.path().parent().unwrap();
 
     // Nothing is done on the operator's behalf until they ask.
-    assert!(!read_session_auto_retry(directory).unwrap());
-    store_session_auto_retry(directory, true).unwrap();
-    assert!(read_session_auto_retry(directory).unwrap());
-    store_session_auto_retry(directory, false).unwrap();
-    assert!(!read_session_auto_retry(directory).unwrap());
+    assert!(!fixture
+        .journal
+        .store
+        .read_session_auto_retry(directory)
+        .unwrap());
+    fixture
+        .journal
+        .store
+        .store_session_auto_retry(directory, true)
+        .unwrap();
+    assert!(fixture
+        .journal
+        .store
+        .read_session_auto_retry(directory)
+        .unwrap());
+    fixture
+        .journal
+        .store
+        .store_session_auto_retry(directory, false)
+        .unwrap();
+    assert!(!fixture
+        .journal
+        .store
+        .read_session_auto_retry(directory)
+        .unwrap());
 
     // And recording it disturbs nothing else about the Session.
-    store_session_auto_retry(directory, true).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_auto_retry(directory, true)
+        .unwrap();
     assert_eq!(
-        read_session_workspace_id(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_workspace_id(directory)
+            .unwrap(),
         fixture.workspace.id
     );
     assert_eq!(
-        read_session_meta(directory).unwrap().protocol,
+        fixture
+            .journal
+            .store
+            .read_session_meta(directory)
+            .unwrap()
+            .protocol,
         Protocol::CodexJsonl
     );
 }
@@ -817,42 +1014,91 @@ fn completion_is_stored_with_the_session() {
     let directory = fixture.journal.path().parent().unwrap();
 
     assert_eq!(
-        read_session_completed(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_completed(directory)
+            .unwrap(),
         CompletionState::Active
     );
-    store_session_completed(directory, CompletionState::Completed).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_completed(directory, CompletionState::Completed)
+        .unwrap();
     assert_eq!(
-        read_session_completed(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_completed(directory)
+            .unwrap(),
         CompletionState::Completed
     );
-    store_session_completed(directory, CompletionState::Active).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_completed(directory, CompletionState::Active)
+        .unwrap();
     assert_eq!(
-        read_session_completed(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_completed(directory)
+            .unwrap(),
         CompletionState::Active
     );
 
-    store_session_completed(directory, CompletionState::Abandoned).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_completed(directory, CompletionState::Abandoned)
+        .unwrap();
     assert_eq!(
-        read_session_completed(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_completed(directory)
+            .unwrap(),
         CompletionState::Abandoned
     );
 
     // Sealing behaves the same way at the storage layer; only the server
     // refuses to undo it.
-    store_session_completed(directory, CompletionState::Sealed).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_completed(directory, CompletionState::Sealed)
+        .unwrap();
     assert_eq!(
-        read_session_completed(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_completed(directory)
+            .unwrap(),
         CompletionState::Sealed
     );
 
     // And recording it disturbs nothing else about the Session.
-    store_session_completed(directory, CompletionState::Completed).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_completed(directory, CompletionState::Completed)
+        .unwrap();
     assert_eq!(
-        read_session_workspace_id(directory).unwrap(),
+        fixture
+            .journal
+            .store
+            .read_session_workspace_id(directory)
+            .unwrap(),
         fixture.workspace.id
     );
     assert_eq!(
-        read_session_meta(directory).unwrap().protocol,
+        fixture
+            .journal
+            .store
+            .read_session_meta(directory)
+            .unwrap()
+            .protocol,
         Protocol::CodexJsonl
     );
 }
@@ -933,7 +1179,9 @@ fn metadata_written_before_completion_was_an_enum_still_loads() {
     std::fs::write(&meta_path, serde_json::to_string_pretty(&stored).unwrap()).unwrap();
 
     assert_eq!(
-        read_session_completed(&directory).unwrap(),
+        Store::filesystem(&fixture.root)
+            .read_session_completed(&directory)
+            .unwrap(),
         CompletionState::Completed,
         "a Session stored as completed reads back as completed"
     );
@@ -942,12 +1190,13 @@ fn metadata_written_before_completion_was_an_enum_still_loads() {
 #[test]
 fn a_queued_message_keeps_its_contract_across_a_restart() {
     let dir = temp_dir("queue-contract");
+    let storage = Store::filesystem(&dir);
     let queued = vec![
         QueuedMessage::new("which files?").asking_for(Some(Contract::Files)),
         QueuedMessage::new("and then?"),
     ];
-    write_queued_messages(&dir, &queued).unwrap();
-    assert_eq!(read_queued_messages(&dir).unwrap(), queued);
+    storage.write_queued_messages(&dir, &queued).unwrap();
+    assert_eq!(storage.read_queued_messages(&dir).unwrap(), queued);
 }
 
 /// A queue file written before contracts existed is an array of strings.
@@ -956,9 +1205,10 @@ fn a_queued_message_keeps_its_contract_across_a_restart() {
 #[test]
 fn a_queue_file_of_bare_strings_still_loads() {
     let dir = temp_dir("queue-legacy");
+    let storage = Store::filesystem(&dir);
     std::fs::write(dir.join(QUEUE_FILE), r#"["first","second"]"#).unwrap();
     assert_eq!(
-        read_queued_messages(&dir).unwrap(),
+        storage.read_queued_messages(&dir).unwrap(),
         vec![QueuedMessage::new("first"), QueuedMessage::new("second")]
     );
 }
@@ -969,9 +1219,12 @@ fn a_queue_file_of_bare_strings_still_loads() {
 #[test]
 fn the_last_event_time_comes_from_the_journal_write_time() {
     let dir = temp_dir("last-event");
-    assert_eq!(last_event_at_ms(&dir), None);
+    let storage = Store::filesystem(&dir);
+    assert_eq!(storage.last_event_at_ms(&dir), None);
     std::fs::write(dir.join(JOURNAL_FILE), "{}\n").unwrap();
-    let written = last_event_at_ms(&dir).expect("a written journal has a write time");
+    let written = storage
+        .last_event_at_ms(&dir)
+        .expect("a written journal has a write time");
     assert!(written > 0);
 }
 
@@ -980,20 +1233,22 @@ fn the_last_event_time_comes_from_the_journal_write_time() {
 #[test]
 fn a_session_stored_without_a_contract_reads_as_untyped() {
     let dir = temp_dir("contract-absent");
+    let storage = Store::filesystem(&dir);
     std::fs::write(
         dir.join(SESSION_META_FILE),
         r#"{"workspace_id":"w-1","protocol":"codex-jsonl","command":"codex",
                 "selection":{"provider":"codex","model":"gpt-5-codex","effort":"medium"}}"#,
     )
     .unwrap();
-    assert_eq!(read_session_contract(&dir).unwrap(), None);
+    assert_eq!(storage.read_session_contract(&dir).unwrap(), None);
 }
 
 #[test]
 fn a_corrupt_record_is_surfaced_not_fatal() {
     let dir = temp_dir("corrupt");
+    let storage = Store::filesystem(&dir);
     std::fs::write(dir.join(JOURNAL_FILE), "not a record\n").unwrap();
-    let events = replay(&dir, Protocol::CodexJsonl).unwrap();
+    let events = storage.replay(&dir, Protocol::CodexJsonl).unwrap();
     assert!(matches!(events.as_slice(), [AgentEvent::Malformed { .. }]));
 }
 
@@ -1056,7 +1311,8 @@ fn names_are_normalized_and_first_messages_make_bounded_defaults() {
 #[test]
 fn first_prompt_reads_the_opening_operator_message_without_replaying_the_journal() {
     let directory = temp_dir("first-prompt");
-    let mut journal = Journal::create(&directory).unwrap();
+    let storage = Store::filesystem(&directory);
+    let mut journal = storage.create_journal(&directory).unwrap();
     journal.record_agent_line("provider prelude").unwrap();
     journal
         .record_user_message("Find the flaky checkout test")
@@ -1064,7 +1320,7 @@ fn first_prompt_reads_the_opening_operator_message_without_replaying_the_journal
     journal.record_user_message("Then fix it").unwrap();
 
     assert_eq!(
-        first_prompt_at(&directory).unwrap().as_deref(),
+        storage.first_prompt_at(&directory).unwrap().as_deref(),
         Some("Find the flaky checkout test")
     );
 }
@@ -1072,14 +1328,15 @@ fn first_prompt_reads_the_opening_operator_message_without_replaying_the_journal
 #[test]
 fn a_session_never_branched_owns_its_first_prompt() {
     let directory = temp_dir("own-first-prompt-plain");
-    let mut journal = Journal::create(&directory).unwrap();
+    let storage = Store::filesystem(&directory);
+    let mut journal = storage.create_journal(&directory).unwrap();
     journal.record_user_message("Find the flaky test").unwrap();
     // A child branching off this Session is no boundary of its own.
     journal.record_branch(BranchDirection::To, "child").unwrap();
     journal.record_user_message("Then fix it").unwrap();
 
     assert_eq!(
-        own_first_prompt_at(&directory).unwrap().as_deref(),
+        storage.own_first_prompt_at(&directory).unwrap().as_deref(),
         Some("Find the flaky test")
     );
 }
@@ -1089,7 +1346,8 @@ fn a_session_never_branched_owns_its_first_prompt() {
 #[test]
 fn a_branch_owns_the_first_prompt_after_its_branch_point() {
     let directory = temp_dir("own-first-prompt-branch");
-    let mut journal = Journal::create(&directory).unwrap();
+    let storage = Store::filesystem(&directory);
+    let mut journal = storage.create_journal(&directory).unwrap();
     journal
         .record_branch(BranchDirection::From, "parent")
         .unwrap();
@@ -1112,11 +1370,11 @@ fn a_branch_owns_the_first_prompt_after_its_branch_point() {
     journal.record_user_message("And test it").unwrap();
 
     assert_eq!(
-        own_first_prompt_at(&directory).unwrap().as_deref(),
+        storage.own_first_prompt_at(&directory).unwrap().as_deref(),
         Some("Try a lock instead")
     );
     assert_eq!(
-        first_prompt_at(&directory).unwrap().as_deref(),
+        storage.first_prompt_at(&directory).unwrap().as_deref(),
         Some("Find the flaky test")
     );
 }
@@ -1124,7 +1382,8 @@ fn a_branch_owns_the_first_prompt_after_its_branch_point() {
 #[test]
 fn a_branch_with_no_message_of_its_own_has_no_own_prompt() {
     let directory = temp_dir("own-first-prompt-empty");
-    let mut journal = Journal::create(&directory).unwrap();
+    let storage = Store::filesystem(&directory);
+    let mut journal = storage.create_journal(&directory).unwrap();
     journal
         .record_branch(BranchDirection::From, "parent")
         .unwrap();
@@ -1133,26 +1392,52 @@ fn a_branch_with_no_message_of_its_own_has_no_own_prompt() {
         .record_branch(BranchDirection::From, "parent")
         .unwrap();
 
-    assert_eq!(own_first_prompt_at(&directory).unwrap(), None);
+    assert_eq!(storage.own_first_prompt_at(&directory).unwrap(), None);
 }
 
 #[test]
 fn a_switched_model_is_what_the_session_is_later_listed_and_resumed_with() {
     let fixture = workspace_session(None, None);
     let directory = fixture.journal.path().parent().unwrap();
-    store_provider_session_id(directory, "provider-1").unwrap();
+    fixture
+        .journal
+        .store
+        .store_provider_session_id(directory, "provider-1")
+        .unwrap();
 
     let switched = crate::agent::Selection::parse("codex:gpt-5.6-terra/high").unwrap();
-    store_session_selection(directory, &switched).unwrap();
+    fixture
+        .journal
+        .store
+        .store_session_selection(directory, &switched)
+        .unwrap();
 
-    assert_eq!(read_session_meta(directory).unwrap().selection, switched);
     assert_eq!(
-        list_workspace_sessions(&fixture.root, &fixture.workspace.id).unwrap()[0].selection,
+        fixture
+            .journal
+            .store
+            .read_session_meta(directory)
+            .unwrap()
+            .selection,
+        switched
+    );
+    assert_eq!(
+        fixture
+            .journal
+            .store
+            .list_workspace_sessions(&fixture.workspace.id)
+            .unwrap()[0]
+            .selection,
         switched
     );
     // The switch is metadata like any other: it leaves the rest intact.
     assert_eq!(
-        read_provider_session_id(directory).unwrap().as_deref(),
+        fixture
+            .journal
+            .store
+            .read_provider_session_id(directory)
+            .unwrap()
+            .as_deref(),
         Some("provider-1")
     );
 }
@@ -1160,33 +1445,43 @@ fn a_switched_model_is_what_the_session_is_later_listed_and_resumed_with() {
 #[test]
 fn session_name_updates_preserve_other_metadata() {
     let root = temp_dir("session-name");
+    let storage = Store::filesystem(&root);
     let host = temp_dir("session-name-host");
-    let workspace = crate::workspace::create(&root, &host, None).unwrap();
+    let workspace = Store::filesystem(&root)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let profile = test_profile("codex", Protocol::CodexJsonl);
     let selection = crate::agent::Selection::new(crate::agent::Provider::Codex);
-    let (journal, _) = Journal::create_in_workspace(
-        &root,
-        &workspace.id,
-        &profile,
-        &selection,
-        Some("Initial".into()),
-    )
-    .unwrap();
+    let (journal, _) = Store::filesystem(&root)
+        .create_session(&workspace.id, &profile, &selection, Some("Initial".into()))
+        .unwrap();
     let directory = journal.path().parent().unwrap();
-    store_provider_session_id(directory, "provider-1").unwrap();
+    storage
+        .store_provider_session_id(directory, "provider-1")
+        .unwrap();
     assert_eq!(
-        store_session_name(directory, Some(" Renamed ")).unwrap(),
+        storage
+            .store_session_name(directory, Some(" Renamed "))
+            .unwrap(),
         Some("Renamed".into())
     );
-    let listed = list_workspace_sessions(&root, &workspace.id).unwrap();
+    let listed = Store::filesystem(&root)
+        .list_workspace_sessions(&workspace.id)
+        .unwrap();
     assert_eq!(listed[0].name.as_deref(), Some("Renamed"));
     assert_eq!(
-        read_provider_session_id(directory).unwrap().as_deref(),
+        storage
+            .read_provider_session_id(directory)
+            .unwrap()
+            .as_deref(),
         Some("provider-1")
     );
-    assert_eq!(store_session_name(directory, None).unwrap(), None);
+    assert_eq!(storage.store_session_name(directory, None).unwrap(), None);
     assert_eq!(
-        list_workspace_sessions(&root, &workspace.id).unwrap()[0].name,
+        Store::filesystem(&root)
+            .list_workspace_sessions(&workspace.id)
+            .unwrap()[0]
+            .name,
         None
     );
 }
@@ -1197,11 +1492,20 @@ fn session_tags_are_normalized_and_durable() {
     let directory = fixture.journal.path().parent().unwrap();
 
     assert_eq!(
-        store_session_tags(directory, &[" urgent ".into(), "bug".into(), "bug".into()]).unwrap(),
+        fixture
+            .journal
+            .store
+            .store_session_tags(directory, &[" urgent ".into(), "bug".into(), "bug".into()])
+            .unwrap(),
         ["bug", "urgent"]
     );
     assert_eq!(
-        list_workspace_sessions(&fixture.root, &fixture.workspace.id).unwrap()[0].tags,
+        fixture
+            .journal
+            .store
+            .list_workspace_sessions(&fixture.workspace.id)
+            .unwrap()[0]
+            .tags,
         ["bug", "urgent"]
     );
 }
@@ -1209,7 +1513,11 @@ fn session_tags_are_normalized_and_durable() {
 #[test]
 fn the_message_box_is_durable_and_its_history_bounded() {
     let dir = temp_dir("composer");
-    assert_eq!(read_composer(&dir).unwrap(), ComposerState::default());
+    let storage = Store::filesystem(&dir);
+    assert_eq!(
+        storage.read_composer(&dir).unwrap(),
+        ComposerState::default()
+    );
 
     let history: Vec<String> = (0..COMPOSER_HISTORY_LIMIT + 5)
         .map(|index| format!("sent {index}"))
@@ -1219,8 +1527,8 @@ fn the_message_box_is_durable_and_its_history_bounded() {
         focused: 1,
         history,
     };
-    write_composer(&dir, &composer).unwrap();
-    let stored = read_composer(&dir).unwrap();
+    storage.write_composer(&dir, &composer).unwrap();
+    let stored = storage.read_composer(&dir).unwrap();
     assert_eq!(stored.parts, composer.parts);
     assert_eq!(stored.focused, 1);
     assert_eq!(stored.history.len(), COMPOSER_HISTORY_LIMIT);

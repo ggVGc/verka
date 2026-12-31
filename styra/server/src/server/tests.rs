@@ -1,4 +1,5 @@
 use super::*;
+mod memory;
 
 /// The interaction's own override wins, then the merged launch policy, then
 /// the templates' default; a blank command at any layer is no answer.
@@ -209,7 +210,7 @@ fn a_refused_interaction_still_taking_messages_comes_back_with_its_window() {
              "isUsingOverage":false}}"#;
 
     // The refusal, as the wire stated it and the interaction recorded it.
-    let log = crate::quota::QuotaLog::new();
+    let log = styra_store::QuotaLog::new();
     let refusal = log
         .observe("s-1", crate::agent::Provider::Claude, 1, CLAUDE_REJECTED)
         .rejected
@@ -291,7 +292,7 @@ fn a_provider_serving_again_retires_the_refusal_on_record() {
     const CLAUDE_ALLOWED: &str = r#"{"type":"rate_limit_event","rate_limit_info":
             {"status":"allowed","resetsAt":1788290400,"rateLimitType":"five_hour"}}"#;
 
-    let log = crate::quota::QuotaLog::new();
+    let log = styra_store::QuotaLog::new();
     let observed = log.observe("s-1", crate::agent::Provider::Claude, 2, CLAUDE_ALLOWED);
     assert!(observed.rejected.is_none());
     assert!(
@@ -464,7 +465,9 @@ fn session_creation_snapshots_the_prepared_checkout_after_inherited_history() {
     git.init(&checkout);
     git.set_uncommitted_changes(&checkout, true);
     let state = ServerState::with_git(git.clone(), store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
 
@@ -480,12 +483,12 @@ fn session_creation_snapshots_the_prepared_checkout_after_inherited_history() {
         state.stored_summary(&id).unwrap().workspace_id,
         workspace.id
     );
-    let snapshots = journal::read_snapshots(journal.path()).unwrap();
+    let snapshots = state.store().read_snapshots(journal.path()).unwrap();
     assert_eq!(snapshots.len(), 1);
     assert_eq!(snapshots[0].checkout, checkout);
     assert_eq!(snapshots[0].turn, Some(2));
     assert!(snapshots[0].diff.is_some());
-    assert!(snapshot_base(git.as_ref(), journal.path())
+    assert!(snapshot_base(state.store(), git.as_ref(), journal.path())
         .unwrap()
         .is_some());
 }
@@ -495,64 +498,89 @@ fn initial_snapshot_is_recorded_once_and_keeps_its_dirty_baseline() {
     let root = tempfile::tempdir().unwrap();
     let host = root.path().join("checkout");
     let session = root.path().join("session");
+    let backend = Store::filesystem(&session);
     std::fs::create_dir_all(&host).unwrap();
     std::fs::create_dir_all(&session).unwrap();
-    Journal::create(&session).unwrap();
+    backend.create_journal(&session).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
     git.set_uncommitted_changes(&host, true);
-    assert_eq!(snapshot_base(git.as_ref(), &session).unwrap(), None);
+    assert_eq!(
+        snapshot_base(&backend, git.as_ref(), &session).unwrap(),
+        None
+    );
     ensure_initial_snapshot(
+        &backend,
         git.as_ref(),
         &session,
         &host,
         crate::event::Protocol::CodexJsonl,
     )
     .unwrap();
-    let snapshots = journal::read_snapshots(&session).unwrap();
+    let snapshots = backend.read_snapshots(&session).unwrap();
     assert_eq!(snapshots.len(), 1);
     assert_eq!(snapshots[0].turn, Some(1));
     assert!(snapshots[0].diff.is_some());
     let tree = WorkingTree::new(git.clone(), host.clone());
     assert_eq!(
-        tree.snapshot(&session, journal::SnapshotMoment::BeforeMessage, 1)
-            .unwrap(),
+        tree.snapshot(
+            &backend,
+            &session,
+            styra_store::SnapshotMoment::BeforeMessage,
+            1
+        )
+        .unwrap(),
         None
     );
-    let base = snapshot_base(git.as_ref(), &session).unwrap().unwrap();
+    let base = snapshot_base(&backend, git.as_ref(), &session)
+        .unwrap()
+        .unwrap();
     assert!(base.contains("fake diff of"), "{base}");
 
     git.commit_all(&host, "later work").unwrap();
     ensure_initial_snapshot(
+        &backend,
         git.as_ref(),
         &session,
         &host,
         crate::event::Protocol::CodexJsonl,
     )
     .unwrap();
-    assert_eq!(journal::read_snapshots(&session).unwrap(), snapshots);
-    tree.snapshot(&session, journal::SnapshotMoment::TurnEnded, 1)
-        .unwrap();
+    assert_eq!(backend.read_snapshots(&session).unwrap(), snapshots);
+    tree.snapshot(
+        &backend,
+        &session,
+        styra_store::SnapshotMoment::TurnEnded,
+        1,
+    )
+    .unwrap();
     assert!(
-        snapshot_turn_diff(git.as_ref(), &session, 1)
+        snapshot_turn_diff(&backend, git.as_ref(), &session, 1)
             .unwrap()
             .unwrap()
             .ended
     );
-    assert_eq!(snapshot_base(git.as_ref(), &session).unwrap(), Some(base));
+    assert_eq!(
+        snapshot_base(&backend, git.as_ref(), &session).unwrap(),
+        Some(base)
+    );
 
     let outside = root.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     let other_session = root.path().join("other-session");
     std::fs::create_dir_all(&other_session).unwrap();
     ensure_initial_snapshot(
+        &backend,
         git.as_ref(),
         &other_session,
         &outside,
         crate::event::Protocol::CodexJsonl,
     )
     .unwrap();
-    assert_eq!(snapshot_base(git.as_ref(), &other_session).unwrap(), None);
+    assert_eq!(
+        snapshot_base(&backend, git.as_ref(), &other_session).unwrap(),
+        None
+    );
 }
 
 /// A snapshot names the commit and carries a diff only when there is
@@ -561,9 +589,10 @@ fn initial_snapshot_is_recorded_once_and_keeps_its_dirty_baseline() {
 /// outside a repository at all.
 #[test]
 fn a_working_tree_snapshot_records_the_commit_and_any_uncommitted_diff() {
-    use journal::SnapshotMoment::{BeforeMessage, TurnEnded};
+    use styra_store::SnapshotMoment::{BeforeMessage, TurnEnded};
     let host = temp_path("working-tree-snapshot-host");
     let session = temp_path("working-tree-snapshot-session");
+    let backend = Store::filesystem(&session);
     for directory in [&host, &session] {
         std::fs::remove_dir_all(directory).ok();
         std::fs::create_dir_all(directory).unwrap();
@@ -572,34 +601,52 @@ fn a_working_tree_snapshot_records_the_commit_and_any_uncommitted_diff() {
     git.init(&host);
     let tree = WorkingTree::new(git.clone(), host.clone());
 
-    let first = tree.snapshot(&session, BeforeMessage, 1).unwrap().unwrap();
+    let first = tree
+        .snapshot(&backend, &session, BeforeMessage, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!((first.sequence, first.moment), (1, BeforeMessage));
     assert!(first.commit.is_some());
     assert_eq!(first.diff, None, "a clean checkout has no diff");
 
     // The agent changes nothing: the turn's end is recorded all the same.
-    let ended = tree.snapshot(&session, TurnEnded, 1).unwrap().unwrap();
+    let ended = tree
+        .snapshot(&backend, &session, TurnEnded, 1)
+        .unwrap()
+        .unwrap();
     assert_eq!((ended.sequence, ended.moment), (2, TurnEnded));
     // And nothing happens before the next message, so it is not recorded.
-    assert_eq!(tree.snapshot(&session, BeforeMessage, 2).unwrap(), None);
+    assert_eq!(
+        tree.snapshot(&backend, &session, BeforeMessage, 2).unwrap(),
+        None
+    );
 
     // The operator edits the checkout between turns.
     git.set_uncommitted_changes(&host, true);
-    let edited = tree.snapshot(&session, BeforeMessage, 2).unwrap().unwrap();
+    let edited = tree
+        .snapshot(&backend, &session, BeforeMessage, 2)
+        .unwrap()
+        .unwrap();
     assert_eq!(edited.sequence, 3);
     assert_eq!(edited.commit, first.commit);
     let diff = std::fs::read_to_string(session.join(edited.diff.unwrap())).unwrap();
     assert!(diff.starts_with("fake diff of"), "{diff}");
-    assert_eq!(tree.snapshot(&session, BeforeMessage, 2).unwrap(), None);
+    assert_eq!(
+        tree.snapshot(&backend, &session, BeforeMessage, 2).unwrap(),
+        None
+    );
 
     // A turn whose work was committed ends on a clean checkout.
     git.commit_all(&host, "Turn").unwrap();
-    let committed = tree.snapshot(&session, TurnEnded, 2).unwrap().unwrap();
+    let committed = tree
+        .snapshot(&backend, &session, TurnEnded, 2)
+        .unwrap()
+        .unwrap();
     assert_eq!(committed.diff, None);
-    assert_eq!(journal::read_snapshots(&session).unwrap().len(), 4);
+    assert_eq!(backend.read_snapshots(&session).unwrap().len(), 4);
 
     // Turn 1 changed nothing; turn 2 started from the operator's edit.
-    let diff = |turn| snapshot_turn_diff(git.as_ref(), &session, turn).unwrap();
+    let diff = |turn| snapshot_turn_diff(&backend, git.as_ref(), &session, turn).unwrap();
     let first = diff(1).unwrap();
     assert_eq!((first.diff.as_str(), first.ended), ("", true));
     let second = diff(2).unwrap();
@@ -621,7 +668,7 @@ fn a_working_tree_snapshot_records_the_commit_and_any_uncommitted_diff() {
     let running = diff(3).unwrap();
     assert!(!running.ended);
     assert!(running.diff.contains("fake diff of"), "{running:?}");
-    assert_eq!(journal::read_snapshots(&session).unwrap().len(), 4);
+    assert_eq!(backend.read_snapshots(&session).unwrap().len(), 4);
     git.set_uncommitted_changes(&host, false);
 
     let bare = temp_path("working-tree-snapshot-bare");
@@ -629,11 +676,11 @@ fn a_working_tree_snapshot_records_the_commit_and_any_uncommitted_diff() {
     std::fs::create_dir_all(&bare).unwrap();
     let outside = WorkingTree::new(crate::git::FakeGit::shared(), bare);
     assert_eq!(
-        outside.snapshot(&session, TurnEnded, 1).unwrap(),
+        outside.snapshot(&backend, &session, TurnEnded, 1).unwrap(),
         None,
         "no repository"
     );
-    assert_eq!(journal::read_snapshots(&session).unwrap().len(), 4);
+    assert_eq!(backend.read_snapshots(&session).unwrap().len(), 4);
 }
 
 /// The subject is the start of what the agent said last; the body is the
@@ -975,8 +1022,10 @@ fn workspace_worktrees_are_not_prepared_until_enabled() {
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
     let state = ServerState::with_git(git, store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
-    let worktrees_path = crate::workspace::worktrees_dir(&store, &workspace.id);
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
+    let worktrees_path = Store::filesystem(&store).worktrees_dir(&workspace.id);
 
     assert!(state
         .workspace_worktrees(&workspace, false)
@@ -1051,11 +1100,14 @@ fn stored_session(tag: &str) -> StoredSession {
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
     let state = ServerState::with_git(git.clone(), store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-    let (journal, id) =
-        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
+    let (journal, id) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, None)
+        .unwrap();
     let session_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
     StoredSession {
@@ -1103,14 +1155,17 @@ fn action_history_routes_workspace_edits_and_records_failed_automatic_actions() 
     } = stored_session("action-history");
     let other_host = host.join("other");
     std::fs::create_dir_all(&other_host).unwrap();
-    let other_workspace = crate::workspace::create(&store, &other_host, None).unwrap();
+    let other_workspace = Store::filesystem(&store)
+        .create_workspace(&other_host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-    let (_, sibling) =
-        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
-    let (_, unrelated) =
-        Journal::create_in_workspace(&store, &other_workspace.id, &profile, &selection, None)
-            .unwrap();
+    let (_, sibling) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, None)
+        .unwrap();
+    let (_, unrelated) = Store::filesystem(&store)
+        .create_session(&other_workspace.id, &profile, &selection, None)
+        .unwrap();
     let requests = vec![
         Request::ChangeWorkspaceLaunch {
             workspace_id: workspace.id.clone(),
@@ -1185,7 +1240,7 @@ fn an_existing_sessions_worktree_is_named_for_its_first_prompt() {
         _directory,
         ..
     } = stored_session("name-existing-worktree");
-    let mut journal = Journal::open(&session_path).unwrap();
+    let mut journal = state.store().open_journal(&session_path).unwrap();
     journal
         .record_user_message("Fix the flaky checkout test")
         .unwrap();
@@ -1196,7 +1251,9 @@ fn an_existing_sessions_worktree_is_named_for_its_first_prompt() {
 
     state.create_session_worktree(&id).unwrap();
 
-    let checkout = journal::read_session_checkout(&session_path)
+    let checkout = state
+        .store()
+        .read_session_checkout(&session_path)
         .unwrap()
         .expect("the new checkout is recorded");
     let expected_suffix = format!("-{id}");
@@ -1213,7 +1270,11 @@ fn an_existing_sessions_worktree_is_named_for_its_first_prompt() {
     );
     assert_eq!(
         path.parent(),
-        Some(crate::workspace::worktrees_dir(&store, &workspace.id).as_path())
+        Some(
+            Store::filesystem(&store)
+                .worktrees_dir(&workspace.id)
+                .as_path()
+        )
     );
 }
 
@@ -1235,19 +1296,24 @@ fn cleaning_up_takes_the_finished_checkouts_and_leaves_every_branch() {
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
     let state = ServerState::with_git(git.clone(), store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
     // One Session per outcome, each with a checkout of its own.
     let session = |completed: CompletionState| {
-        let (journal, id) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, id) = Store::filesystem(&store)
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let path = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
         state.create_session_worktree(&id).unwrap();
-        journal::store_session_completed(&path, completed).unwrap();
-        let checkout = journal::read_session_checkout(&path).unwrap().unwrap();
+        state
+            .store()
+            .store_session_completed(&path, completed)
+            .unwrap();
+        let checkout = state.store().read_session_checkout(&path).unwrap().unwrap();
         (id, path, checkout)
     };
     let (finished, finished_path, finished_checkout) = session(CompletionState::Completed);
@@ -1256,12 +1322,19 @@ fn cleaning_up_takes_the_finished_checkouts_and_leaves_every_branch() {
     let (open, open_path, open_checkout) = session(CompletionState::Active);
     // A fifth, finished and clean, but recording the open Session's
     // checkout the way a Session launched from another one does.
-    let (journal, shared) =
-        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
+    let (journal, shared) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, None)
+        .unwrap();
     let shared_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
-    journal::store_session_checkout(&shared_path, &open_checkout).unwrap();
-    journal::store_session_completed(&shared_path, CompletionState::Completed).unwrap();
+    state
+        .store()
+        .store_session_checkout(&shared_path, &open_checkout)
+        .unwrap();
+    state
+        .store()
+        .store_session_completed(&shared_path, CompletionState::Completed)
+        .unwrap();
     let directory = |checkout: &crate::worktree::Checkout| {
         checkout.path.clone().expect("the checkout was just made")
     };
@@ -1299,7 +1372,7 @@ fn cleaning_up_takes_the_finished_checkouts_and_leaves_every_branch() {
     ] {
         assert!(!directory(checkout).exists());
         assert_eq!(
-            journal::read_session_checkout(path).unwrap(),
+            state.store().read_session_checkout(path).unwrap(),
             Some(checkout.without_worktree())
         );
         assert!(git.has_branch(&checkout.branch));
@@ -1308,7 +1381,7 @@ fn cleaning_up_takes_the_finished_checkouts_and_leaves_every_branch() {
     for (path, checkout) in [(&dirty_path, &dirty_checkout), (&open_path, &open_checkout)] {
         assert!(directory(checkout).is_dir());
         assert_eq!(
-            journal::read_session_checkout(path).unwrap(),
+            state.store().read_session_checkout(path).unwrap(),
             Some(checkout.clone())
         );
     }
@@ -1341,38 +1414,55 @@ fn listing_worktrees_groups_the_sessions_that_share_a_checkout() {
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
     let state = ServerState::with_git(git.clone(), store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
     let session = || {
-        let (journal, id) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, id) = Store::filesystem(&store)
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let path = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
         (id, path)
     };
     let (owner, owner_path) = session();
     state.create_session_worktree(&owner).unwrap();
-    let checkout = journal::read_session_checkout(&owner_path)
+    let checkout = state
+        .store()
+        .read_session_checkout(&owner_path)
         .unwrap()
         .unwrap();
     // Launched from the owner's checkout, so recording the same one.
     let (sharer, sharer_path) = session();
-    journal::store_session_checkout(&sharer_path, &checkout).unwrap();
-    journal::store_session_completed(&sharer_path, CompletionState::Completed).unwrap();
+    state
+        .store()
+        .store_session_checkout(&sharer_path, &checkout)
+        .unwrap();
+    state
+        .store()
+        .store_session_completed(&sharer_path, CompletionState::Completed)
+        .unwrap();
     // Finished and cleaned up: a branch with no directory.
     let (cleaned, cleaned_path) = session();
     state.create_session_worktree(&cleaned).unwrap();
-    journal::store_session_completed(&cleaned_path, CompletionState::Completed).unwrap();
+    state
+        .store()
+        .store_session_completed(&cleaned_path, CompletionState::Completed)
+        .unwrap();
     state.clean_worktrees(None).unwrap();
-    let cleaned_branch = journal::read_session_checkout(&cleaned_path)
+    let cleaned_branch = state
+        .store()
+        .read_session_checkout(&cleaned_path)
         .unwrap()
         .unwrap()
         .branch;
     // One with no worktree at all is not listed.
     let (_plain, _) = session();
-    let stray = crate::workspace::worktrees_dir(&store, &workspace.id).join("stray");
+    let stray = Store::filesystem(&store)
+        .worktrees_dir(&workspace.id)
+        .join("stray");
     std::fs::create_dir_all(&stray).unwrap();
 
     let listed = state.list_worktrees(Some(&workspace.id)).unwrap();
@@ -1470,7 +1560,7 @@ fn a_sealed_session_cannot_be_resumed() {
     // And the refusal left the seal alone: a resume that got as far as
     // clearing completion would have unsealed it on the way to failing.
     assert_eq!(
-        journal::read_session_completed(&session_path).unwrap(),
+        state.store().read_session_completed(&session_path).unwrap(),
         CompletionState::Sealed
     );
 }
@@ -1508,10 +1598,13 @@ fn opening_a_session_reports_its_recorded_launch_policy() {
         writable_workspace: Some(false),
         ..LaunchPolicy::default()
     };
-    journal::store_session_launch(&session_path, &launch).unwrap();
+    state
+        .store()
+        .store_session_launch(&session_path, &launch)
+        .unwrap();
     assert_eq!(recorded(&state), Some(launch.clone()));
 
-    crate::roster::Roster::open(&store).publish(vec![(
+    styra_store::Roster::open(&Store::filesystem(&store)).publish(vec![(
         session_path,
         listed_interaction(&id, &workspace.id, &host, InteractionActivity::Stopped),
         DrivaOptions::default(),
@@ -1548,9 +1641,14 @@ fn finishing_an_interaction_requires_stopping_it_first() {
     let id = &fixture.id;
     let activity = Arc::new(CurrentActivity::new());
     let managed = Arc::new(ManagedInteraction {
+        store: state.store().clone(),
         interaction: crate::interaction::spawn_echo(
             &fixture.host,
-            Journal::open(&fixture.session_path).unwrap(),
+            fixture
+                .state
+                .store()
+                .open_journal(&fixture.session_path)
+                .unwrap(),
             id.clone(),
         ),
         activity: Arc::clone(&activity),
@@ -1595,7 +1693,13 @@ fn finishing_an_interaction_requires_stopping_it_first() {
             completed,
         })
     };
-    let stored_completion = || journal::read_session_completed(&fixture.session_path).unwrap();
+    let stored_completion = || {
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session_path)
+            .unwrap()
+    };
     let finished_states = [
         CompletionState::Completed,
         CompletionState::Abandoned,
@@ -1648,7 +1752,7 @@ fn a_stored_session_is_completed_without_an_interaction_behind_it() {
     } = stored_session("complete-stored");
 
     assert_eq!(
-        journal::read_session_completed(&session_path).unwrap(),
+        state.store().read_session_completed(&session_path).unwrap(),
         CompletionState::Active
     );
 
@@ -1667,7 +1771,7 @@ fn a_stored_session_is_completed_without_an_interaction_behind_it() {
             })
             .expect("marking a stored Session needs no live interaction");
         assert_eq!(
-            journal::read_session_completed(&session_path).unwrap(),
+            state.store().read_session_completed(&session_path).unwrap(),
             completed
         );
     }
@@ -1700,7 +1804,7 @@ fn a_reopened_session_stands_where_it_was_working() {
     } = stored_session("replayed-cwd");
     let worktree = host.join(".worktrees/audio");
     {
-        let mut journal = Journal::open(&session_path).unwrap();
+        let mut journal = state.store().open_journal(&session_path).unwrap();
         journal
             .record_agent_line(&serde_json::json!({ "result": { "cwd": worktree } }).to_string())
             .unwrap();
@@ -1720,6 +1824,7 @@ fn a_reopened_session_stands_where_it_was_working() {
     // The replayed stream ends standing there too, which is what a client
     // attaching to a restored row applies.
     let updates = replayed_session_updates(
+        state.store(),
         &session_path,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -1757,7 +1862,7 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
         .create_worktree(&host, "styra/audio", &worktree)
         .unwrap();
     {
-        let mut journal = Journal::open(&session_path).unwrap();
+        let mut journal = server.store().open_journal(&session_path).unwrap();
         journal
             .record_agent_line(&serde_json::json!({ "result": { "cwd": worktree } }).to_string())
             .unwrap();
@@ -1766,6 +1871,7 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
     // The server knows where the agent went: this is the directory the
     // working-directory row is drawn from, live and on reopening.
     let moved = replayed_working_directory(
+        server.store(),
         &session_path,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -1802,6 +1908,7 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
     // Session's own checkout, which is what the replayed stream leaves the
     // client standing on.
     let seeded = replayed_session_updates(
+        server.store(),
         &session_path,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -1833,18 +1940,22 @@ fn entering_a_restored_row_still_says_which_checkout_it_works_in() {
     git.create_worktree(&host, "styra/audio", &worktree)
         .unwrap();
 
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-    let (journal, id) =
-        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
+    let (journal, id) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, None)
+        .unwrap();
     let session_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
-    journal::store_session_checkout(
-        &session_path,
-        &crate::worktree::Checkout::at(worktree.clone()),
-    )
-    .unwrap();
+    Store::filesystem(&store)
+        .store_session_checkout(
+            &session_path,
+            &crate::worktree::Checkout::at(worktree.clone()),
+        )
+        .unwrap();
 
     // The row the previous run left: mirrored at the resume, before the
     // interaction had gone idle even once, so it carries no reading.
@@ -1852,7 +1963,7 @@ fn entering_a_restored_row_still_says_which_checkout_it_works_in() {
         working_directory: host.clone(),
         ..Default::default()
     };
-    crate::roster::Roster::open(&store).publish(vec![(
+    styra_store::Roster::open(&Store::filesystem(&store)).publish(vec![(
         session_path.clone(),
         InteractionSummary {
             selection,
@@ -1893,7 +2004,7 @@ fn a_session_that_stayed_put_reports_no_directory() {
         ..
     } = stored_session("unmoved-cwd");
     {
-        let mut journal = Journal::open(&session_path).unwrap();
+        let mut journal = state.store().open_journal(&session_path).unwrap();
         journal
             .record_agent_line(&serde_json::json!({ "result": { "cwd": host } }).to_string())
             .unwrap();
@@ -1912,6 +2023,7 @@ fn a_session_that_stayed_put_reports_no_directory() {
     };
     assert_eq!(stored.working_directory, None);
     assert!(!replayed_session_updates(
+        state.store(),
         &session_path,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -1949,7 +2061,9 @@ fn a_session_records_the_checkout_it_was_given() {
             .unwrap(),
         None
     );
-    assert!(!crate::workspace::worktrees_dir(&store, &workspace.id).exists());
+    assert!(!Store::filesystem(&store)
+        .worktrees_dir(&workspace.id)
+        .exists());
 
     let worktrees = state
         .workspace_worktrees(&workspace, true)
@@ -1958,12 +2072,15 @@ fn a_session_records_the_checkout_it_was_given() {
     let made = worktrees
         .checkout(&id, Some("teach-the-picker-to-filter"))
         .unwrap();
-    journal::store_session_checkout(&session_path, &made).unwrap();
+    state
+        .store()
+        .store_session_checkout(&session_path, &made)
+        .unwrap();
     let made_path = made.path.clone().expect("the checkout was just made");
 
     // Both halves are the Session's own record now, branch included —
     // nothing has to reconstruct either from a path.
-    let stored = journal::read_session_checkout(&session_path).unwrap();
+    let stored = state.store().read_session_checkout(&session_path).unwrap();
     assert_eq!(stored, Some(made.clone()));
     assert_eq!(
         made_path.file_name().unwrap(),
@@ -1986,10 +2103,9 @@ fn a_session_records_the_checkout_it_was_given() {
     let renamed = made_path.with_file_name("renamed-by-the-operator");
     std::fs::rename(&made_path, &renamed).unwrap();
     assert_eq!(
-        crate::worktree::existing_checkout(
-            &crate::workspace::worktrees_dir(&store, &workspace.id),
-            &id
-        ),
+        state
+            .store()
+            .existing_checkout(&Store::filesystem(&store).worktrees_dir(&workspace.id), &id),
         None
     );
     assert_eq!(
@@ -2020,7 +2136,10 @@ fn a_new_session_can_plan_in_an_existing_sessions_checkout() {
     let checkout = worktrees
         .checkout(&id, Some("shared-investigation"))
         .unwrap();
-    journal::store_session_checkout(&session_path, &checkout).unwrap();
+    state
+        .store()
+        .store_session_checkout(&session_path, &checkout)
+        .unwrap();
 
     let plan = state
         .plan_session(crate::protocol::PlanSession {
@@ -2058,7 +2177,10 @@ fn a_new_worktree_starts_at_the_source_sessions_current_branch() {
         .unwrap()
         .unwrap();
     let source = worktrees.checkout(&id, Some("source-work")).unwrap();
-    journal::store_session_checkout(&session_path, &source).unwrap();
+    state
+        .store()
+        .store_session_checkout(&session_path, &source)
+        .unwrap();
     let source_commit = git.commit_on(&source.branch);
     let source_path = source.path.as_ref().unwrap();
     std::fs::write(source_path.join("uncommitted.txt"), "only in source").unwrap();
@@ -2096,7 +2218,7 @@ fn a_new_worktree_starts_at_the_source_sessions_current_branch() {
 
     // The durable branch remains a usable source after checkout cleanup.
     worktrees.remove(source_path).unwrap();
-    journal::clear_session_worktree(&session_path).unwrap();
+    state.store().clear_session_worktree(&session_path).unwrap();
     let restored_source = state
         .new_session_worktree(
             &workspace.id,
@@ -2179,7 +2301,10 @@ fn a_fresh_worktree_plan_uses_a_new_directory_and_validates_its_source() {
         .unwrap()
         .unwrap();
     let source = worktrees.checkout(&id, Some("source-work")).unwrap();
-    journal::store_session_checkout(&session_path, &source).unwrap();
+    state
+        .store()
+        .store_session_checkout(&session_path, &source)
+        .unwrap();
     let mut request = crate::protocol::PlanSession {
         workspace_id: workspace.id.clone(),
         selection: Selection::new(crate::agent::Provider::Codex),
@@ -2196,7 +2321,9 @@ fn a_fresh_worktree_plan_uses_a_new_directory_and_validates_its_source() {
     assert!(!pending_path.exists());
     let other_host = host.join("other-workspace");
     std::fs::create_dir_all(&other_host).unwrap();
-    let other = crate::workspace::create(&store, &other_host, None).unwrap();
+    let other = Store::filesystem(&store)
+        .create_workspace(&other_host, None, None)
+        .unwrap();
     request.workspace_id = other.id;
     let error = state.plan_session(request).unwrap_err();
     assert!(
@@ -2212,7 +2339,6 @@ fn a_fresh_worktree_plan_uses_a_new_directory_and_validates_its_source() {
 #[test]
 fn a_session_predating_the_record_is_given_one() {
     let StoredSession {
-        store,
         state,
         workspace,
         id,
@@ -2229,7 +2355,10 @@ fn a_session_predating_the_record_is_given_one() {
         .unwrap()
         .path
         .unwrap();
-    assert_eq!(journal::read_session_checkout(&session_path).unwrap(), None);
+    assert_eq!(
+        state.store().read_session_checkout(&session_path).unwrap(),
+        None
+    );
 
     let found = state
         .session_checkout(&session_path, &workspace.id, &id)
@@ -2237,12 +2366,12 @@ fn a_session_predating_the_record_is_given_one() {
 
     assert_eq!(found, Some(crate::worktree::Checkout::at(path.clone())));
     assert_eq!(
-        journal::read_session_checkout(&session_path).unwrap(),
+        state.store().read_session_checkout(&session_path).unwrap(),
         Some(crate::worktree::Checkout::at(path))
     );
     // A different Session in the same Workspace still has none of its own,
     // and is not handed its neighbour's.
-    let other = crate::workspace::sessions_dir(&store, &workspace.id).join("1757000000000-9-9");
+    let other = workspace.path.join("sessions").join("1757000000000-9-9");
     assert_eq!(
         state
             .session_checkout(&other, &workspace.id, "1757000000000-9-9")
@@ -2263,17 +2392,14 @@ fn a_stored_source_records_the_branch_taken_from_it() {
     std::fs::remove_dir_all(&host).ok();
     std::fs::create_dir_all(&host).unwrap();
     let state = ServerState::new(store.clone(), store.with_extension("sock"));
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-    let (mut journal, source_id) = Journal::create_in_workspace(
-        &store,
-        &workspace.id,
-        &profile,
-        &selection,
-        Some("review".into()),
-    )
-    .unwrap();
+    let (mut journal, source_id) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, Some("review".into()))
+        .unwrap();
     journal.record_user_message("original question").unwrap();
     let source_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
@@ -2283,7 +2409,10 @@ fn a_stored_source_records_the_branch_taken_from_it() {
         .unwrap();
 
     assert_eq!(
-        journal::replay(&source_path, profile.protocol).unwrap(),
+        state
+            .store()
+            .replay(&source_path, profile.protocol)
+            .unwrap(),
         vec![
             crate::event::AgentEvent::UserMessage {
                 text: "original question".into()
@@ -2320,14 +2449,9 @@ fn a_workspace_on_a_linked_worktree_plans_without_a_mount_conflict() {
     let state = ServerState::with_git(git.clone(), store.clone());
     // Exactly what a client launching from inside the worktree records:
     // the nearest enclosing checkout is the worktree itself.
-    let workspace = crate::workspace::create_with_repository(
-        git.as_ref(),
-        &store,
-        &worktree,
-        None,
-        Some(&worktree),
-    )
-    .unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&worktree, None, Some(worktree.clone()))
+        .unwrap();
 
     let plan = state
         .plan_session(crate::protocol::PlanSession {
@@ -2374,7 +2498,9 @@ fn an_enabled_workspace_launches_in_its_own_checkout() {
     git.init(&host);
 
     let state = ServerState::with_git(git, store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
 
     let plan = state
         .plan_session(crate::protocol::PlanSession {
@@ -2402,7 +2528,7 @@ fn an_enabled_workspace_launches_in_its_own_checkout() {
                 access: MountAccess::ReadWrite,
                 ..
             },
-        }] if *source == crate::workspace::worktrees_dir(&store, &workspace.id)
+        }] if *source == Store::filesystem(&store).worktrees_dir(&workspace.id)
             .join(PENDING_SESSION_ID)
     ));
     let canonical = host.canonicalize().unwrap();
@@ -2434,7 +2560,9 @@ fn a_read_only_workspace_policy_plans_the_workspace_mount_read_only() {
     std::fs::create_dir_all(&host).unwrap();
 
     let state = ServerState::new(store.clone(), store.with_extension("sock"));
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let canonical = host.canonicalize().unwrap();
     let access_at_workspace = |launch: LaunchPolicy| {
         let plan = state
@@ -2474,12 +2602,12 @@ fn a_read_only_workspace_policy_plans_the_workspace_mount_read_only() {
 
     // And the Workspace's standing answer applies to a launch that asks
     // for nothing, because the two are merged before the spec is built.
-    crate::workspace::change_launch(
-        &store,
-        &workspace.id,
-        crate::protocol::WorkspaceLaunchChange::SetWritableWorkspace(Some(false)),
-    )
-    .unwrap();
+    Store::filesystem(&store)
+        .change_launch(
+            &workspace.id,
+            crate::protocol::WorkspaceLaunchChange::SetWritableWorkspace(Some(false)),
+        )
+        .unwrap();
     assert_eq!(
         access_at_workspace(LaunchPolicy::default()),
         MountAccess::ReadOnly
@@ -2498,9 +2626,9 @@ fn workspace_access_is_independent_of_worktree_type() {
     std::fs::create_dir_all(&host).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
-    let workspace =
-        crate::workspace::create_with_repository(git.as_ref(), &store, &host, None, Some(&host))
-            .unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, Some(host.clone()))
+        .unwrap();
     let state = ServerState::with_git(git, store.clone());
     let plan = |launch: LaunchPolicy, create_worktree: bool| {
         state
@@ -2565,7 +2693,7 @@ fn a_reset_releases_only_the_work_its_own_window_refused() {
         resets_at_ms: Some(2_000),
         detail: None,
     };
-    let reset = crate::quota::WindowReset {
+    let reset = styra_store::WindowReset {
         provider: crate::agent::Provider::Claude,
         window: "five_hour".into(),
         at_ms: 2_000,
@@ -2618,9 +2746,10 @@ fn an_in_process_client_serves_requests_without_a_socket() {
     let host = root.join("work");
     std::fs::create_dir_all(&host).unwrap();
 
-    let lock_path = root.join("test.lock");
-    let lock = std::fs::File::create(lock_path).unwrap();
-    let client = crate::daemon::in_process_client(ServerState::in_process(store.clone(), lock));
+    std::fs::create_dir(&store).unwrap();
+    let client = crate::daemon::in_process_client(ServerState::in_process(
+        Store::standalone(&store).unwrap(),
+    ));
     assert!(client.socket_path().is_none());
     assert_eq!(client.health().unwrap().service, "styra");
 
@@ -2816,9 +2945,10 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
     std::fs::remove_dir_all(&store).ok();
     std::fs::create_dir_all(&host).unwrap();
     let state = ServerState::new(store.clone(), store.with_extension("sock"));
-    let workspace = crate::workspace::create(&store, &host, Some("legacy".into())).unwrap();
-    let session_dir =
-        crate::workspace::sessions_dir(&store, &workspace.id).join("0000000000001-1-1");
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, Some("legacy".into()), None)
+        .unwrap();
+    let session_dir = workspace.path.join("sessions").join("0000000000001-1-1");
     std::fs::create_dir_all(&session_dir).unwrap();
     std::fs::write(
             session_dir.join("journal.jsonl"),
@@ -2866,6 +2996,7 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
     assert_eq!(events_only.events.len(), 2);
     assert!(events_only.raw.is_empty());
     let replayed = replayed_session_updates(
+        state.store(),
         &session_dir,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -2954,7 +3085,8 @@ fn a_legacy_session_without_a_provider_id_is_viewable_but_not_resumable() {
         "{error:#}"
     );
     assert_eq!(
-        crate::workspace::get(&store, &workspace.id)
+        Store::filesystem(&store)
+            .workspace(&workspace.id)
             .unwrap()
             .session_count,
         1
@@ -2997,6 +3129,7 @@ fn a_replayed_stream_links_every_entry_to_its_own_wire_line() {
     std::fs::write(directory.join("journal.jsonl"), journal).unwrap();
 
     let replayed = replayed_session_updates(
+        &Store::filesystem(&directory),
         &directory,
         crate::event::Protocol::CodexAppServer,
         WorkspaceMount {
@@ -3384,7 +3517,7 @@ fn a_listed_rows_driva_policy_is_asked_for_rather_than_listed() {
         working_directory: host.clone(),
         ..Default::default()
     };
-    crate::roster::Roster::open(&store).publish(vec![(
+    styra_store::Roster::open(&Store::filesystem(&store)).publish(vec![(
         session_path.clone(),
         listed_interaction(&id, &workspace.id, &host, InteractionActivity::Stopped),
         driva.clone(),
@@ -3423,7 +3556,7 @@ fn deleted_workspace_api_blocks_sessions_and_restores_after_reopening() {
         ..
     } = stored_session("deleted-workspace-api");
     drop(state);
-    crate::roster::Roster::open(&store).publish(vec![(
+    styra_store::Roster::open(&Store::filesystem(&store)).publish(vec![(
         session_path.clone(),
         listed_interaction(&id, &workspace.id, &host, InteractionActivity::Stopped),
         DrivaOptions::default(),
@@ -3523,33 +3656,39 @@ fn a_completed_session_reads_active_while_a_branch_of_it_is() {
         _directory,
         ..
     } = stored_session("branch-reopens-parent");
+    let storage = state.store().clone();
     drop(state);
-    journal::store_session_completed(&session_path, CompletionState::Completed).unwrap();
+    storage
+        .store_session_completed(&session_path, CompletionState::Completed)
+        .unwrap();
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
     let branch = |parent: &str| {
-        let (journal, branch) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, branch) = storage
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let path = journal.path().parent().unwrap().to_path_buf();
-        journal::store_session_origin(
-            &path,
-            SessionOrigin {
-                session_id: parent.into(),
-                provider: selection.provider,
-                at_ms: None,
-                history: Default::default(),
-            },
-        )
-        .unwrap();
-        journal::store_session_completed(&path, CompletionState::Completed).unwrap();
+        storage
+            .store_session_origin(
+                &path,
+                SessionOrigin {
+                    session_id: parent.into(),
+                    provider: selection.provider,
+                    at_ms: None,
+                    history: Default::default(),
+                },
+            )
+            .unwrap();
+        storage
+            .store_session_completed(&path, CompletionState::Completed)
+            .unwrap();
         (branch, path)
     };
     let (child, _) = branch(&id);
     let (_, grandchild_path) = branch(&child);
     let mut row = listed_interaction(&id, &workspace.id, &host, InteractionActivity::Stopped);
     row.completed = CompletionState::Completed;
-    crate::roster::Roster::open(&store).publish(vec![(
+    styra_store::Roster::open(&storage).publish(vec![(
         session_path.clone(),
         row,
         DrivaOptions::default(),
@@ -3596,7 +3735,9 @@ fn a_completed_session_reads_active_while_a_branch_of_it_is() {
     assert!(unfinished_rows().is_empty());
 
     // Resuming the branch further down clears its completion.
-    journal::store_session_completed(&grandchild_path, CompletionState::Active).unwrap();
+    storage
+        .store_session_completed(&grandchild_path, CompletionState::Active)
+        .unwrap();
     assert_eq!(reported(&id), CompletionState::Active);
     assert_eq!(reported(&child), CompletionState::Active);
     assert_eq!(
@@ -3611,12 +3752,14 @@ fn a_completed_session_reads_active_while_a_branch_of_it_is() {
     };
     assert_eq!(loaded.summary.completed, CompletionState::Active);
     assert_eq!(
-        journal::read_session_completed(&session_path).unwrap(),
+        storage.read_session_completed(&session_path).unwrap(),
         CompletionState::Completed,
         "the parent's own record is left as the operator set it"
     );
 
-    journal::store_session_completed(&grandchild_path, CompletionState::Abandoned).unwrap();
+    storage
+        .store_session_completed(&grandchild_path, CompletionState::Abandoned)
+        .unwrap();
     assert_eq!(reported(&id), CompletionState::Completed);
     assert!(unfinished_rows().is_empty());
 }
@@ -3636,27 +3779,31 @@ fn the_branches_of_a_kept_session_are_listed_finished_or_not() {
         _directory,
         ..
     } = stored_session("finished-branches-kept");
+    let storage = state.store().clone();
     drop(state);
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
     let session = |parent: Option<&str>| {
-        let (journal, session) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, session) = storage
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let path = journal.path().parent().unwrap().to_path_buf();
         if let Some(parent) = parent {
-            journal::store_session_origin(
-                &path,
-                SessionOrigin {
-                    session_id: parent.into(),
-                    provider: selection.provider,
-                    at_ms: None,
-                    history: Default::default(),
-                },
-            )
-            .unwrap();
+            storage
+                .store_session_origin(
+                    &path,
+                    SessionOrigin {
+                        session_id: parent.into(),
+                        provider: selection.provider,
+                        at_ms: None,
+                        history: Default::default(),
+                    },
+                )
+                .unwrap();
         }
-        journal::store_session_completed(&path, CompletionState::Completed).unwrap();
+        storage
+            .store_session_completed(&path, CompletionState::Completed)
+            .unwrap();
         (session, path)
     };
     let (child, child_path) = session(Some(&id));
@@ -3669,7 +3816,7 @@ fn the_branches_of_a_kept_session_are_listed_finished_or_not() {
             DrivaOptions::default(),
         )
     };
-    crate::roster::Roster::open(&store).publish(vec![
+    styra_store::Roster::open(&storage).publish(vec![
         row(&id, &session_path),
         row(&child, &child_path),
         row(&grandchild, &grandchild_path),
@@ -3719,7 +3866,9 @@ fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&repository);
     let state = ServerState::with_git(git, store.clone());
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let plan = |create_worktree, checkout_from| {
         state
             .plan_session(crate::protocol::PlanSession {
@@ -3766,12 +3915,16 @@ fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
     // one is read back through the same mount.
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-    let (journal, id) =
-        Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None).unwrap();
+    let (journal, id) = Store::filesystem(&store)
+        .create_session(&workspace.id, &profile, &selection, None)
+        .unwrap();
     let session_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
     let checkout = worktrees.checkout(&id, None).unwrap();
-    journal::store_session_checkout(&session_path, &checkout).unwrap();
+    state
+        .store()
+        .store_session_checkout(&session_path, &checkout)
+        .unwrap();
     let path = checkout.path.clone().unwrap();
     assert_confined(&plan(false, Some(id.clone())), &path);
     let listed = state.list_worktrees(Some(&workspace.id)).unwrap();
@@ -3788,18 +3941,21 @@ fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
     // Neither a legacy record nor a previous Workspace location may decide
     // the host bind source or the sandbox destination. Planning is read-only.
     for old in [None, Some(PathBuf::from("other"))] {
-        let (journal, id) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, id) = Store::filesystem(&store)
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let session = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
         let mut recorded = worktrees.checkout(&id, None).unwrap();
         recorded.subdirectory = old;
         let root = recorded.path.clone().unwrap();
-        journal::store_session_checkout(&session, &recorded).unwrap();
+        state
+            .store()
+            .store_session_checkout(&session, &recorded)
+            .unwrap();
         assert_confined(&plan(false, Some(id.clone())), &root);
         assert_eq!(
-            journal::read_session_checkout(&session).unwrap(),
+            state.store().read_session_checkout(&session).unwrap(),
             Some(recorded.clone())
         );
 
@@ -3807,14 +3963,21 @@ fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
         for restore in [false, true] {
             if restore {
                 worktrees.remove(&root).unwrap();
-                journal::clear_session_worktree(&session).unwrap();
-                journal::store_session_checkout(&session, &recorded.without_worktree()).unwrap();
+                state.store().clear_session_worktree(&session).unwrap();
+                state
+                    .store()
+                    .store_session_checkout(&session, &recorded.without_worktree())
+                    .unwrap();
                 assert_confined(&plan(false, Some(id.clone())), &root);
             }
             let (_, directory) = state.resume_workspace(&workspace, &summary).unwrap();
             assert_eq!(directory, root.join("apps/visa"));
             assert!(directory.is_dir());
-            let scoped = journal::read_session_checkout(&session).unwrap().unwrap();
+            let scoped = state
+                .store()
+                .read_session_checkout(&session)
+                .unwrap()
+                .unwrap();
             assert_eq!(scoped.directory(), Some(directory));
             assert_eq!(scoped.branch, recorded.branch);
         }
@@ -3827,7 +3990,9 @@ fn an_existing_checkout_requires_a_resolvable_workspace_repository() {
     let host = temp.path().join("plain");
     std::fs::create_dir(&host).unwrap();
     let store = temp.path().join("store");
-    let workspace = crate::workspace::create(&store, &host, None).unwrap();
+    let workspace = Store::filesystem(&store)
+        .create_workspace(&host, None, None)
+        .unwrap();
     let state = ServerState::with_git(crate::git::FakeGit::shared(), store);
     let mut recorded = Some(crate::worktree::Checkout::at(temp.path().join("old")));
     assert!(state
@@ -3843,7 +4008,11 @@ fn resume_recovers_the_recorded_branch_and_refuses_a_reused_path() {
     let trees = state.workspace_worktrees(workspace, true).unwrap().unwrap();
     let checkout = trees.checkout(&fixture.id, Some("original")).unwrap();
     let path = checkout.path.as_deref().unwrap();
-    journal::store_session_checkout(&fixture.session_path, &checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(&fixture.session_path, &checkout)
+        .unwrap();
     let summary = state.stored_summary(&fixture.id).unwrap();
     trees.remove(path).unwrap();
 
@@ -3861,7 +4030,104 @@ fn resume_recovers_the_recorded_branch_and_refuses_a_reused_path() {
         .unwrap();
     assert!(state.resume_workspace(workspace, &summary).is_err());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session_path).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session_path)
+            .unwrap(),
         Some(checkout)
     );
+}
+
+fn git_test_dir(tag: &str) -> PathBuf {
+    tempfile::Builder::new()
+        .prefix(tag)
+        .tempdir()
+        .unwrap()
+        .keep()
+}
+#[test]
+fn a_git_repository_association_is_canonical_and_durable() {
+    let store = git_test_dir("git-store");
+    let host = git_test_dir("git-host");
+    let repository = git_test_dir("git-repository");
+    let git = Arc::new(crate::git::FakeGit::new());
+    let state = ServerState::with_git(git.clone(), store.clone());
+    git.init(&repository);
+    std::fs::create_dir(repository.join("subdir")).unwrap();
+
+    // Associating a subdirectory stores the checkout root, so every later
+    // launch mounts the repository and not the fragment that named it.
+    let workspace = state
+        .store()
+        .create_workspace(
+            &host,
+            None,
+            state
+                .validated_repository(Some(&repository.join("subdir")))
+                .unwrap(),
+        )
+        .unwrap();
+    let expected = repository.canonicalize().unwrap();
+    assert_eq!(
+        workspace.git_repository.as_deref(),
+        Some(expected.as_path())
+    );
+    assert_eq!(
+        state
+            .store()
+            .workspace(&workspace.id)
+            .unwrap()
+            .git_repository,
+        Some(expected.clone())
+    );
+    let metadata = std::fs::read_to_string(workspace.path.join("workspace.json")).unwrap();
+    assert!(metadata.contains("git_repository"));
+
+    let cleared = state
+        .store()
+        .set_git_repository(&workspace.id, None)
+        .unwrap();
+    assert_eq!(cleared.git_repository, None);
+    let restored = state
+        .store()
+        .set_git_repository(
+            &workspace.id,
+            state.validated_repository(Some(&repository)).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(restored.git_repository.as_deref(), Some(expected.as_path()));
+
+    std::fs::remove_dir_all(store).ok();
+    std::fs::remove_dir_all(host).ok();
+    std::fs::remove_dir_all(repository).ok();
+}
+
+#[test]
+fn malformed_git_metadata_is_rejected_before_it_is_stored() {
+    let store = git_test_dir("invalid-git-store");
+    let host = git_test_dir("invalid-git-host");
+    let repository = git_test_dir("invalid-git-repository");
+    // A directory with a `.git` that names nothing: the layout reader
+    // would call it a checkout, and Git would not. The association has to
+    // believe Git, or every launch in this Workspace fails later instead.
+    std::fs::write(repository.join(".git"), "not a gitdir pointer\n").unwrap();
+    let git = Arc::new(crate::git::FakeGit::new());
+    let state = ServerState::with_git(git.clone(), store.clone());
+    let workspace = state.store().create_workspace(&host, None, None).unwrap();
+
+    let error = state.validated_repository(Some(&repository)).unwrap_err();
+    assert!(error.to_string().contains("not inside a Git repository"));
+    assert_eq!(
+        state
+            .store()
+            .workspace(&workspace.id)
+            .unwrap()
+            .git_repository,
+        None
+    );
+
+    std::fs::remove_dir_all(store).ok();
+    std::fs::remove_dir_all(host).ok();
+    std::fs::remove_dir_all(repository).ok();
 }

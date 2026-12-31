@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Barrier;
 use std::time::{Duration, SystemTime};
+use styra_store::Store;
 
 /// The policy a spec would launch under, through the same Bubblewrap
 /// backend the server builds for it — which is what knows the sandbox's
@@ -187,7 +188,6 @@ pub(crate) fn spawn_echo(workspace: &Path, journal: Journal, id: String) -> Inte
         Box::new(EchoBackend),
         journal,
         id,
-        workspace.join("diagnostics.log"),
     )
     .unwrap();
     interaction
@@ -212,9 +212,10 @@ impl InteractionFixture {
         Interaction::spawn(
             workspace_spec(self.path()),
             Box::new(backend),
-            Journal::create(self.path()).unwrap(),
+            Store::filesystem(self.path())
+                .create_journal(self.path())
+                .unwrap(),
             session_id.into(),
-            self.path().join("diagnostics.log"),
         )
         .unwrap()
     }
@@ -385,7 +386,9 @@ fn a_sent_message_round_trips_through_the_agent_and_into_the_journal() {
     drop(interaction);
 
     // The journal captured both the operator turn and the agent reply.
-    let replayed = crate::journal::replay(fixture.path(), Protocol::ClaudeJsonl).unwrap();
+    let replayed = Store::filesystem(fixture.path())
+        .replay(fixture.path(), Protocol::ClaudeJsonl)
+        .unwrap();
     assert_eq!(
         replayed,
         vec![

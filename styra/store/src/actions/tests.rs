@@ -1,9 +1,12 @@
 use super::*;
+use crate::protocol::Request;
+use std::fs::OpenOptions;
+use std::io::Write;
 
 #[test]
 fn creation_links_its_intent_and_survives_reopening_without_linking_unrelated_sessions() {
     let root = std::env::temp_dir().join(format!("styra-actions-{}", uuid::Uuid::new_v4()));
-    let log = ActionLog::new(&root);
+    let log = ActionLog::new(&Store::filesystem(&root));
     let request = Request::StopInteraction {
         id: "source".into(),
     };
@@ -35,7 +38,7 @@ fn creation_links_its_intent_and_survives_reopening_without_linking_unrelated_se
         vec![],
     )
     .unwrap();
-    let reopened = ActionLog::new(&root);
+    let reopened = ActionLog::new(&Store::filesystem(&root));
     let records = reopened.for_session("new-session").unwrap();
     assert_eq!(records.len(), 4);
     assert_eq!(records[0].status, ActionStatus::Started);
@@ -50,7 +53,7 @@ fn creation_links_its_intent_and_survives_reopening_without_linking_unrelated_se
 #[test]
 fn a_crash_tail_does_not_hide_history_or_corrupt_the_next_append() {
     let root = std::env::temp_dir().join(format!("styra-actions-{}", uuid::Uuid::new_v4()));
-    let log = ActionLog::new(&root);
+    let log = ActionLog::new(&Store::filesystem(&root));
     let started = log
         .start(
             Action::Request(Request::Shutdown),
@@ -80,7 +83,7 @@ fn a_crash_tail_does_not_hide_history_or_corrupt_the_next_append() {
 #[test]
 fn concurrent_actions_keep_complete_correlated_records() {
     let root = std::env::temp_dir().join(format!("styra-actions-{}", uuid::Uuid::new_v4()));
-    let log = std::sync::Arc::new(ActionLog::new(&root));
+    let log = std::sync::Arc::new(ActionLog::new(&Store::filesystem(&root)));
     let workers: Vec<_> = (0..8)
         .map(|_| {
             let log = log.clone();
@@ -119,7 +122,7 @@ fn concurrent_actions_keep_complete_correlated_records() {
 fn a_failed_intent_write_prevents_an_action_from_starting() {
     let root = std::env::temp_dir().join(format!("styra-actions-{}", uuid::Uuid::new_v4()));
     std::fs::write(&root, "not a directory").unwrap();
-    let log = ActionLog::new(&root);
+    let log = ActionLog::new(&Store::filesystem(&root));
     assert!(log
         .start(
             Action::Request(Request::Shutdown),

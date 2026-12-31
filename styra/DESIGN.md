@@ -55,12 +55,17 @@ Styra is split at a versioned, local JSON boundary:
 styra TUI ──Unix socket──> styra-server ──> Genta protocol ──> agent
     │                             │
     └──> styra-ui ──> Ratatui    ├──> Driva isolation
-other tools ────────────────────> └──> XDG journal store
+other tools ────────────────────> └──> styra-store ──> XDG state directory
 ```
 
-`styra-server` owns Workspace metadata, durable Sessions, and live
-Interactions: process launch, agent stdin/stdout, Genta protocol state,
-journals, update ordering, and replay. Each socket connection carries one
+`styra-server` runs live Interactions and coordinates access to Workspaces and
+Sessions. It uses `styra-store` for durable state and replay. The daemon opens
+a filesystem store, and the standalone server takes an exclusive lock on its
+own store. Tests can pass a `Store` backed by an in-memory implementation of
+`styra_store::Backend` to `ServerState::with_store`. This exercises the same
+metadata, journal and recovery logic without creating a store directory.
+
+Each socket connection carries one
 newline-terminated JSON request and response. Live updates have monotonically
 increasing sequence numbers; clients poll with an `after` cursor, which
 supports reconnects and multiple independent observers.
@@ -118,7 +123,11 @@ daemon.
   never interprets the bytes on those streams.
 - **Styra server** owns the agent profile (command, wire protocol, how a user message
   is encoded as an input line), the decoding of provider wire events into
-  Styra's event vocabulary, the raw journal, and live interaction lifecycle.
+  Styra's event vocabulary, and the live interaction lifecycle.
+- **Styra store** owns Workspace and Session metadata, journal recording and
+  replay, snapshots, action history, quota history, the interaction roster
+  and recovery records. Git operations and provider-native transcripts have
+  separate backends in the server.
 - **Styra clients** own presentation and operator interaction. They consume
   only the JSON API and never receive process or journal handles.
 

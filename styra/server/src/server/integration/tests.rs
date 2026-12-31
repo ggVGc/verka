@@ -13,8 +13,7 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
     fixture.state = ServerState::with_backends(
         SystemGit::shared(),
         transcripts.clone(),
-        fixture.state.store_root().to_path_buf(),
-        None,
+        fixture.state.store().clone(),
         None,
         None,
     );
@@ -35,15 +34,23 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
     transcripts
         .write(provider, "original", fixture.path(), &native)
         .unwrap();
-    journal::store_provider_session_id(&fixture.session, "original").unwrap();
-    let mut parent = Journal::open(&fixture.session).unwrap();
+    fixture
+        .state
+        .store()
+        .store_provider_session_id(&fixture.session, "original")
+        .unwrap();
+    let mut parent = fixture
+        .state
+        .store()
+        .open_journal(&fixture.session)
+        .unwrap();
     parent.record_user_message("Implement the feature").unwrap();
     let parent_journal = parent.path().to_path_buf();
     drop(parent);
     let selection = fixture.state.stored_summary(&fixture.id).unwrap().selection;
     let source = git(&fixture.host, &["rev-parse", "main"]);
     let mut status = pending_rebase(source.clone());
-    let record = fixture.session.join("rebase.json");
+    let record = fixture.session.clone();
     let mut branches = Vec::new();
 
     // An unsuccessful attempt must release the checkout as well, so a
@@ -61,19 +68,30 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
                     assert_eq!(branch.selection, selection);
                     assert_eq!(branch.origin.as_ref().unwrap().session_id, fixture.id);
                     assert_eq!(
-                        journal::read_session_checkout(&branch.path)?,
+                        fixture.state.store().read_session_checkout(&branch.path)?,
                         Some(fixture.checkout.clone())
                     );
                     assert_eq!(
-                        journal::read_session_auto_commit(&branch.path)?,
+                        fixture
+                            .state
+                            .store()
+                            .read_session_auto_commit(&branch.path)?,
                         Some(false)
                     );
-                    let native_id = journal::read_provider_session_id(&branch.path)?.unwrap();
+                    let native_id = fixture
+                        .state
+                        .store()
+                        .read_provider_session_id(&branch.path)?
+                        .unwrap();
                     assert_ne!(native_id, "original");
                     let history = transcripts.read(provider, &native_id)?;
                     assert!(history.contains("Implement the feature"));
                     assert!(!history.contains("Resolve conflicts"));
-                    Journal::open(&branch.path)?.record_user_message("Resolve conflicts")?;
+                    fixture
+                        .state
+                        .store()
+                        .open_journal(&branch.path)?
+                        .record_user_message("Resolve conflicts")?;
                     transcripts.write(provider, &native_id, path, "resolver-only work")?;
                     if !succeed {
                         anyhow::bail!("resolver failed");
@@ -102,7 +120,10 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
         assert!(!parent.contains("Resolve conflicts"));
         assert!(!parent.contains("resolver-only work"));
         assert_eq!(
-            journal::read_provider_session_id(&fixture.session)
+            fixture
+                .state
+                .store()
+                .read_provider_session_id(&fixture.session)
                 .unwrap()
                 .as_deref(),
             Some("original")
@@ -111,9 +132,11 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
             .state
             .ensure_branches_closed(&fixture.state.stored_summary(&fixture.id).unwrap())
             .unwrap();
-        let sessions =
-            journal::list_workspace_sessions(fixture.state.store_root(), &branch.workspace_id)
-                .unwrap();
+        let sessions = fixture
+            .state
+            .store()
+            .list_workspace_sessions(&branch.workspace_id)
+            .unwrap();
         assert_eq!(
             fixture
                 .state
@@ -124,7 +147,10 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
     }
     assert_ne!(branches[0], branches[1]);
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -157,8 +183,7 @@ fn conflict_resolution_can_branch_while_its_own_automatic_action_is_applied() {
         fixture.state = ServerState::with_backends(
             SystemGit::shared(),
             transcripts.clone(),
-            fixture.state.store_root().to_path_buf(),
-            None,
+            fixture.state.store().clone(),
             None,
             None,
         );
@@ -181,11 +206,15 @@ fn conflict_resolution_can_branch_while_its_own_automatic_action_is_applied() {
         transcripts
             .write(provider, "original", fixture.path(), &native)
             .unwrap();
-        journal::store_provider_session_id(&fixture.session, "original").unwrap();
+        fixture
+            .state
+            .store()
+            .store_provider_session_id(&fixture.session, "original")
+            .unwrap();
         // Prepare a rebase onto the source branch's current commit.
         let source = git(&fixture.host, &["rev-parse", "main"]);
         let mut status = pending_rebase(source);
-        let record = fixture.session.join("rebase.json");
+        let record = fixture.session.clone();
         // Hold the action's lock on the interaction, as `start_rebase` and
         // integration do for as long as they run.
         fixture
@@ -233,8 +262,7 @@ fn conflict_resolution_cannot_branch_into_a_checkout_another_automatic_action_us
     fixture.state = ServerState::with_backends(
         SystemGit::shared(),
         transcripts.clone(),
-        fixture.state.store_root().to_path_buf(),
-        None,
+        fixture.state.store().clone(),
         None,
         None,
     );
@@ -242,14 +270,18 @@ fn conflict_resolution_cannot_branch_into_a_checkout_another_automatic_action_us
     // shares the fixture interaction's checkout.
     let session = fixture.state.stored_summary(&fixture.id).unwrap();
     let (journal, other) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &session.workspace_id,
         &fixture.host,
         None,
     );
     let other_path = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
-    journal::store_session_checkout(&other_path, &fixture.checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(&other_path, &fixture.checkout)
+        .unwrap();
     // Give `other` a stored provider transcript, so branching it would
     // succeed if the lock allowed it.
     let provider = crate::agent::Provider::Codex;
@@ -269,7 +301,11 @@ fn conflict_resolution_cannot_branch_into_a_checkout_another_automatic_action_us
     transcripts
         .write(provider, "other", fixture.path(), &native)
         .unwrap();
-    journal::store_provider_session_id(&other_path, "other").unwrap();
+    fixture
+        .state
+        .store()
+        .store_provider_session_id(&other_path, "other")
+        .unwrap();
     // Apply an integration to the fixture interaction, which needs the
     // shared checkout, and a rebase to `other`, whose own lock must not
     // refuse its resolver.
@@ -320,7 +356,11 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
         SystemGit
             .remove_worktree(&fixture.host, fixture.path())
             .unwrap();
-        journal::clear_session_worktree(&fixture.session).unwrap();
+        fixture
+            .state
+            .store()
+            .clear_session_worktree(&fixture.session)
+            .unwrap();
         fixture
             .state
             .set_session_completion(&fixture.id, CompletionState::Sealed)
@@ -331,7 +371,11 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
     let without_source_branch = |fixture: &Fixture| {
         let mut checkout = fixture.checkout.clone();
         checkout.branched_from.as_mut().unwrap().branch = None;
-        journal::store_rebased_checkout(&fixture.session, &checkout).unwrap();
+        fixture
+            .state
+            .store()
+            .store_rebased_checkout(&fixture.session, &checkout)
+            .unwrap();
     };
     let cases: [(&str, AutomaticAction, &dyn Fn(&Fixture)); 2] = [
         (
@@ -351,7 +395,7 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
         let fixture = Fixture::new();
         let session = fixture.state.stored_summary(&fixture.id).unwrap();
         let (journal, unrelated) = create_session(
-            fixture.state.store_root(),
+            fixture.state.store().root(),
             &session.workspace_id,
             &fixture.host,
             None,
@@ -369,16 +413,19 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
                 unrelated_path.to_str().unwrap(),
             ],
         );
-        journal::store_session_checkout(
-            &unrelated_session,
-            &crate::worktree::Checkout {
-                path: Some(unrelated_path),
-                subdirectory: None,
-                branch: "unrelated".into(),
-                branched_from: None,
-            },
-        )
-        .unwrap();
+        fixture
+            .state
+            .store()
+            .store_session_checkout(
+                &unrelated_session,
+                &crate::worktree::Checkout {
+                    path: Some(unrelated_path),
+                    subdirectory: None,
+                    branch: "unrelated".into(),
+                    branched_from: None,
+                },
+            )
+            .unwrap();
         // Put the fixture interaction in the case's state, then apply the
         // action to it.
         prepare(&fixture);
@@ -422,7 +469,11 @@ fn completion_checks_older_checkout_records_without_a_base() {
         .unwrap_err();
     assert!(error.to_string().contains("integrate"), "{error:#}");
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Active
     );
     git(&fixture.host, &["merge", "--ff-only", &checkout.branch]);
@@ -436,18 +487,26 @@ fn completion_checks_older_checkout_records_without_a_base() {
 fn completion_allows_work_on_the_branch_of_a_workspace_in_a_linked_worktree() {
     let fixture = Fixture::new();
     fixture.feature();
-    let workspace =
-        crate::workspace::create(fixture.state.store_root(), fixture.path(), None).unwrap();
+    let workspace = fixture
+        .state
+        .store()
+        .create_workspace(fixture.path(), None, None)
+        .unwrap();
 
     let (journal, id) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &workspace.id,
         fixture.path(),
         None,
     );
     let session = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
-    assert!(journal::read_session_checkout(&session).unwrap().is_none());
+    assert!(fixture
+        .state
+        .store()
+        .read_session_checkout(&session)
+        .unwrap()
+        .is_none());
     fixture
         .state
         .handle(Request::SetSessionCompleted {
@@ -456,7 +515,11 @@ fn completion_allows_work_on_the_branch_of_a_workspace_in_a_linked_worktree() {
         })
         .unwrap();
     assert_eq!(
-        journal::read_session_completed(&session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&session)
+            .unwrap(),
         CompletionState::Completed
     );
 }
@@ -480,7 +543,7 @@ fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
     let session = fixture.state.stored_summary(&fixture.id).unwrap();
 
     let (mut journal, id) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &session.workspace_id,
         &fixture.host,
         None,
@@ -490,7 +553,12 @@ fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
         .unwrap();
     let session = journal.path().parent().unwrap().to_path_buf();
     drop(journal);
-    assert!(journal::read_session_checkout(&session).unwrap().is_none());
+    assert!(fixture
+        .state
+        .store()
+        .read_session_checkout(&session)
+        .unwrap()
+        .is_none());
     let error = fixture
         .state
         .handle(Request::SetSessionCompleted {
@@ -500,7 +568,11 @@ fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
         .unwrap_err();
     assert!(error.to_string().contains("integrate"), "{error:#}");
     assert_eq!(
-        journal::read_session_completed(&session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&session)
+            .unwrap(),
         CompletionState::Active
     );
     git(&fixture.host, &["merge", "--ff-only", "feature"]);
@@ -520,14 +592,17 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
     let session = fixture.state.stored_summary(&fixture.id).unwrap();
 
     let (journal, separate_id) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &session.workspace_id,
         &fixture.host,
         None,
     );
     let separate_path = journal.path().parent().unwrap().to_path_buf();
-    let workspace =
-        crate::workspace::get(fixture.state.store_root(), &session.workspace_id).unwrap();
+    let workspace = fixture
+        .state
+        .store()
+        .workspace(&session.workspace_id)
+        .unwrap();
     let separate_checkout = fixture
         .state
         .workspace_worktrees(&workspace, true)
@@ -535,7 +610,11 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
         .unwrap()
         .checkout(&separate_id, None)
         .unwrap();
-    journal::store_session_checkout(&separate_path, &separate_checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(&separate_path, &separate_checkout)
+        .unwrap();
     assert!(
         fixture
             .state
@@ -548,13 +627,17 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
     );
     drop(journal);
     let (journal, other_id) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &session.workspace_id,
         &fixture.host,
         None,
     );
     let other_path = journal.path().parent().unwrap().to_path_buf();
-    journal::store_session_checkout(&other_path, &fixture.checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(&other_path, &fixture.checkout)
+        .unwrap();
     drop(journal);
 
     // Dirty work is safe to leave with another active interaction too.
@@ -567,7 +650,11 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
         })
         .unwrap();
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Completed
     );
     for completed in [
@@ -575,7 +662,11 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
         CompletionState::Abandoned,
         CompletionState::Sealed,
     ] {
-        journal::store_session_completed(&fixture.session, completed).unwrap();
+        fixture
+            .state
+            .store()
+            .store_session_completed(&fixture.session, completed)
+            .unwrap();
         let error = fixture
             .state
             .handle(Request::SetSessionCompleted {
@@ -588,7 +679,11 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
             "{error:#}"
         );
         assert_eq!(
-            journal::read_session_completed(&other_path).unwrap(),
+            fixture
+                .state
+                .store()
+                .read_session_completed(&other_path)
+                .unwrap(),
             CompletionState::Active
         );
     }
@@ -627,7 +722,7 @@ fn completion_counts_active_interactions_in_an_unrecorded_worktree() {
     let mut ids = Vec::new();
     for _ in 0..2 {
         let (mut journal, id) = create_session(
-            fixture.state.store_root(),
+            fixture.state.store().root(),
             &session.workspace_id,
             &fixture.host,
             None,
@@ -635,11 +730,12 @@ fn completion_counts_active_interactions_in_an_unrecorded_worktree() {
         journal
             .record_agent_line(&serde_json::json!({ "result": { "cwd": worktree } }).to_string())
             .unwrap();
-        assert!(
-            journal::read_session_checkout(journal.path().parent().unwrap())
-                .unwrap()
-                .is_none()
-        );
+        assert!(fixture
+            .state
+            .store()
+            .read_session_checkout(journal.path().parent().unwrap())
+            .unwrap()
+            .is_none());
         ids.push(id);
     }
     fixture
@@ -677,7 +773,11 @@ fn completion_refuses_unmerged_changes_and_leaves_the_session_active() {
     std::fs::write(fixture.path().join("feature"), "edited").unwrap();
     assert!(complete().is_err());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Active
     );
     // Abandonment remains available for work the operator chooses to drop.
@@ -735,7 +835,11 @@ fn completion_checks_branches_whose_checkout_was_removed() {
     SystemGit
         .remove_worktree(&fixture.host, fixture.path())
         .unwrap();
-    journal::clear_session_worktree(&fixture.session).unwrap();
+    fixture
+        .state
+        .store()
+        .clear_session_worktree(&fixture.session)
+        .unwrap();
     assert!(fixture
         .state
         .ensure_checkout_integrated(&fixture.id)
@@ -761,7 +865,11 @@ fn completion_recognizes_a_recorded_squash_but_rejects_later_commits() {
             .squash_merge(&fixture.host, &fixture.checkout.branch, "squash")
             .unwrap(),
     );
-    store_progress(&fixture.session.join(journal::INTEGRATION_FILE), &progress).unwrap();
+    fixture
+        .state
+        .store()
+        .store_integration_progress(&fixture.session, &progress)
+        .unwrap();
     fixture
         .state
         .ensure_checkout_integrated(&fixture.id)
@@ -779,18 +887,40 @@ fn completion_recognizes_a_recorded_squash_but_rejects_later_commits() {
 #[test]
 fn a_landed_integration_is_listed_with_the_branch_it_landed_on() {
     let fixture = Fixture::new();
-    let record = fixture.session.join(journal::INTEGRATION_FILE);
-    assert!(journal::read_session_integration(&fixture.session).is_none());
+    let record = fixture.session.clone();
+    assert!(fixture
+        .state
+        .stored_summary(&fixture.id)
+        .unwrap()
+        .integration
+        .is_none());
     let mut progress = fixture.progress();
-    store_progress(&record, &progress).unwrap();
+    fixture
+        .state
+        .store()
+        .store_integration_progress(&record, &progress)
+        .unwrap();
     assert!(
-        journal::read_session_integration(&fixture.session).is_none(),
+        fixture
+            .state
+            .stored_summary(&fixture.id)
+            .unwrap()
+            .integration
+            .is_none(),
         "an integration that has not committed anything has landed nothing"
     );
     progress.commit = Some("0123456789abcdef".into());
-    store_progress(&record, &progress).unwrap();
+    fixture
+        .state
+        .store()
+        .store_integration_progress(&record, &progress)
+        .unwrap();
     assert_eq!(
-        journal::read_session_integration(&fixture.session),
+        fixture
+            .state
+            .stored_summary(&fixture.id)
+            .unwrap()
+            .integration,
         Some(crate::protocol::Integration {
             branch: Some("main".into()),
             commit: "0123456789abcdef".into(),
@@ -821,7 +951,11 @@ fn background_integration_publishes_its_result() {
     );
     assert!(!fixture.path().exists());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Sealed
     );
 }
@@ -833,12 +967,16 @@ fn a_shared_active_checkout_is_not_integrated_or_removed() {
     let session = fixture.state.stored_summary(&fixture.id).unwrap();
 
     let (journal, _) = create_session(
-        fixture.state.store_root(),
+        fixture.state.store().root(),
         &session.workspace_id,
         &fixture.host,
         None,
     );
-    journal::store_session_checkout(journal.path().parent().unwrap(), &fixture.checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(journal.path().parent().unwrap(), &fixture.checkout)
+        .unwrap();
     assert!(fixture
         .state
         .run_integration(&fixture.id, fixture.progress())
@@ -916,12 +1054,16 @@ fn comparison_branch_is_persisted_validated_and_can_be_reset() {
         Some(fixture.checkout.branch.as_str())
     );
     assert_eq!(
-        journal::read_session_diff_branch(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_diff_branch(&fixture.session)
+            .unwrap(),
         chosen.branch
     );
     let reopened = ServerState::with_git(
         SystemGit::shared(),
-        fixture.state.store_root().to_path_buf(),
+        fixture.state.store().root().to_path_buf(),
     );
     assert_eq!(reopened.diff_base(&id).unwrap(), Some(chosen.clone()));
     assert_eq!(
@@ -976,17 +1118,18 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
         (external.as_path(), None),
         (fixture.host.as_path(), Some(external.as_path())),
     ] {
-        let workspace = crate::workspace::create(fixture.state.store_root(), root, None).unwrap();
+        let workspace = fixture
+            .state
+            .store()
+            .create_workspace(root, None, None)
+            .unwrap();
         let selection = Selection::new(crate::agent::Provider::Codex);
         let profile = crate::agent::resolve_profile(&selection, &workspace_layout(root)).unwrap();
-        let (mut journal, id) = Journal::create_in_workspace(
-            fixture.state.store_root(),
-            &workspace.id,
-            &profile,
-            &selection,
-            None,
-        )
-        .unwrap();
+        let (mut journal, id) = fixture
+            .state
+            .store()
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         if let Some(directory) = reported {
             journal
                 .record_agent_line(
@@ -1019,7 +1162,7 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
         };
         let reopened = ServerState::with_git(
             SystemGit::shared(),
-            fixture.state.store_root().to_path_buf(),
+            fixture.state.store().root().to_path_buf(),
         );
         assert_eq!(
             reopened.diff_base(&id).unwrap().unwrap(),
@@ -1032,7 +1175,12 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
             .state
             .handle(Request::SetDiffBranch { id, branch: None })
             .unwrap();
-        assert!(journal::read_session_checkout(&session).unwrap().is_none());
+        assert!(fixture
+            .state
+            .store()
+            .read_session_checkout(&session)
+            .unwrap()
+            .is_none());
     }
 }
 
@@ -1101,12 +1249,13 @@ impl Fixture {
         SystemGit.commit_all(&host, "initial").unwrap();
         let store = directory.path().join("store");
         let state = ServerState::with_git(SystemGit::shared(), store.clone());
-        let workspace = crate::workspace::create(&store, &host, None).unwrap();
+        let workspace = state.store().create_workspace(&host, None, None).unwrap();
         let selection = Selection::new(crate::agent::Provider::Codex);
         let profile = crate::agent::resolve_profile(&selection, &workspace_layout(&host)).unwrap();
-        let (journal, id) =
-            Journal::create_in_workspace(&store, &workspace.id, &profile, &selection, None)
-                .unwrap();
+        let (journal, id) = state
+            .store()
+            .create_session(&workspace.id, &profile, &selection, None)
+            .unwrap();
         let session = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
         let checkout = state
@@ -1115,7 +1264,10 @@ impl Fixture {
             .unwrap()
             .checkout(&id, None)
             .unwrap();
-        journal::store_session_checkout(&session, &checkout).unwrap();
+        state
+            .store()
+            .store_session_checkout(&session, &checkout)
+            .unwrap();
         Self {
             _directory: directory,
             host,
@@ -1160,24 +1312,29 @@ impl Fixture {
         let selection = Selection::new(crate::agent::Provider::Codex);
 
         let (journal, id) = create_session(
-            self.state.store_root(),
+            self.state.store().root(),
             &session.workspace_id,
             &self.host,
             Some("Child branch"),
         );
         let path = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
-        journal::store_session_origin(
-            &path,
-            SessionOrigin {
-                session_id: parent.into(),
-                provider: selection.provider,
-                at_ms: None,
-                history: Default::default(),
-            },
-        )
-        .unwrap();
-        journal::store_session_completed(&path, completed).unwrap();
+        self.state
+            .store()
+            .store_session_origin(
+                &path,
+                SessionOrigin {
+                    session_id: parent.into(),
+                    provider: selection.provider,
+                    at_ms: None,
+                    history: Default::default(),
+                },
+            )
+            .unwrap();
+        self.state
+            .store()
+            .store_session_completed(&path, completed)
+            .unwrap();
         (id, path)
     }
 }
@@ -1211,16 +1368,29 @@ fn integration_requires_all_descendant_branches_to_be_closed() {
         }
         assert_eq!(git(&fixture.host, &["rev-parse", "main"]), source);
         assert!(fixture.path().exists());
-        assert!(!fixture.session.join(journal::INTEGRATION_FILE).exists());
+        assert!(fixture
+            .state
+            .store()
+            .integration_progress(&fixture.session)
+            .unwrap()
+            .is_none());
         assert_eq!(fixture.state.inner.automatic.applied(&fixture.id), None);
-        journal::store_session_completed(&path, completed).unwrap();
+        fixture
+            .state
+            .store()
+            .store_session_completed(&path, completed)
+            .unwrap();
     }
     fixture
         .state
         .run_integration(&fixture.id, fixture.progress())
         .unwrap();
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Sealed
     );
 }
@@ -1233,14 +1403,9 @@ fn create_session(
 ) -> (Journal, String) {
     let selection = Selection::new(crate::agent::Provider::Codex);
     let profile = crate::agent::resolve_profile(&selection, &workspace_layout(directory)).unwrap();
-    Journal::create_in_workspace(
-        store,
-        workspace_id,
-        &profile,
-        &selection,
-        name.map(str::to_owned),
-    )
-    .unwrap()
+    Store::filesystem(store)
+        .create_session(workspace_id, &profile, &selection, name.map(str::to_owned))
+        .unwrap()
 }
 
 fn pending_rebase(source_commit: String) -> crate::protocol::RebaseStatus {
@@ -1305,7 +1470,10 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
         .unwrap();
     let status = wait_for_rebase(&fixture);
     assert!(status.succeeded, "{}", status.message);
-    let retargeted = journal::read_session_checkout(&fixture.session)
+    let retargeted = fixture
+        .state
+        .store()
+        .read_session_checkout(&fixture.session)
         .unwrap()
         .unwrap();
     assert_eq!(retargeted.branch, fixture.checkout.branch);
@@ -1349,8 +1517,10 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
         Some("main")
     );
     // A new server reads the same history and can restore it.
-    let restarted =
-        ServerState::with_git(SystemGit::shared(), fixture.state.inner.store_root.clone());
+    let restarted = ServerState::with_git(
+        SystemGit::shared(),
+        fixture.state.store().root().to_path_buf(),
+    );
     restarted
         .handle(Request::RestoreSessionBranch {
             id: fixture.id.clone(),
@@ -1365,7 +1535,10 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
     assert!(fixture.path().join("old-source").exists());
     assert!(!fixture.path().join("new-source").exists());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -1375,7 +1548,11 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
         Some("main")
     );
     // Restoring saved the retargeted commits as a new copy in place of the restored one.
-    let history = journal::read_session_branch_history(&fixture.session).unwrap();
+    let history = fixture
+        .state
+        .store()
+        .read_session_branch_history(&fixture.session)
+        .unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(
         git(&fixture.host, &["rev-parse", &history[0].branch]),
@@ -1389,7 +1566,11 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
         .unwrap();
     assert_eq!(git(fixture.path(), &["rev-parse", "HEAD"]), retargeted_head);
     assert_eq!(
-        journal::read_session_checkout(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
+            .unwrap(),
         Some(retargeted)
     );
 }
@@ -1405,18 +1586,29 @@ fn retarget_history_survives_worktree_cleanup() {
         .unwrap();
     assert!(wait_for_rebase(&fixture).succeeded);
     let retargeted_head = git(fixture.path(), &["rev-parse", "HEAD"]);
-    let saved = journal::read_session_branch_history(&fixture.session).unwrap()[0]
+    let saved = fixture
+        .state
+        .store()
+        .read_session_branch_history(&fixture.session)
+        .unwrap()[0]
         .branch
         .clone();
     SystemGit
         .remove_worktree(&fixture.host, fixture.path())
         .unwrap();
-    journal::clear_session_worktree(&fixture.session).unwrap();
+    fixture
+        .state
+        .store()
+        .clear_session_worktree(&fixture.session)
+        .unwrap();
     fixture
         .state
         .start_checkout_change(&fixture.id, None, Some(&saved))
         .unwrap();
-    let restored = journal::read_session_checkout(&fixture.session)
+    let restored = fixture
+        .state
+        .store()
+        .read_session_checkout(&fixture.session)
         .unwrap()
         .unwrap();
     assert_eq!(restored.branch, fixture.checkout.branch);
@@ -1428,12 +1620,19 @@ fn retarget_history_survives_worktree_cleanup() {
         fixture.checkout.branch
     );
     assert_eq!(
-        journal::read_session_branch_history(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_branch_history(&fixture.session)
             .unwrap()
             .len(),
         1
     );
-    let history = journal::read_session_branch_history(&fixture.session).unwrap();
+    let history = fixture
+        .state
+        .store()
+        .read_session_branch_history(&fixture.session)
+        .unwrap();
     assert_ne!(history[0].branch, saved);
     assert_eq!(
         git(&fixture.host, &["rev-parse", &history[0].branch]),
@@ -1468,11 +1667,18 @@ fn retarget_rejects_invalid_targets_and_dirty_worktrees_without_history_changes(
         .state
         .start_checkout_change(&fixture.id, None, Some("other"))
         .is_err());
-    assert!(journal::read_session_branch_history(&fixture.session)
+    assert!(fixture
+        .state
+        .store()
+        .read_session_branch_history(&fixture.session)
         .unwrap()
         .is_empty());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
+            .unwrap(),
         Some(fixture.checkout.clone())
     );
     assert_eq!(
@@ -1502,7 +1708,10 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
     SystemGit
         .create_branch(fixture.path(), &saved.branch, "HEAD")
         .unwrap();
-    journal::store_retargeted_checkout(&fixture.session, &fixture.checkout, saved, &checkout, None)
+    fixture
+        .state
+        .store()
+        .store_retargeted_checkout(&fixture.session, &fixture.checkout, saved, &checkout, None)
         .unwrap();
     std::fs::write(
         fixture.session.join("retarget.json"),
@@ -1521,7 +1730,7 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
             &fixture.id,
             checkout.clone(),
             &mut status,
-            &fixture.session.join("rebase.json"),
+            &fixture.session,
             |_, _, _| anyhow::bail!("resolver interrupted")
         )
         .is_err());
@@ -1537,7 +1746,7 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
             &fixture.id,
             checkout,
             &mut status,
-            &fixture.session.join("rebase.json"),
+            &fixture.session,
             |_, path, _| {
                 resolved = true;
                 std::fs::write(path.join("file"), "target and feature\n")?;
@@ -1553,7 +1762,10 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
         original_head
     );
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -1575,7 +1787,10 @@ fn standalone_rebase_updates_the_base_and_keeps_the_interaction() {
     let status = wait_for_rebase(&fixture);
     assert!(status.succeeded, "{}", status.message);
     assert_eq!(status.source_commit, source);
-    let stored = journal::read_session_checkout(&fixture.session)
+    let stored = fixture
+        .state
+        .store()
+        .read_session_checkout(&fixture.session)
         .unwrap()
         .unwrap();
     assert_eq!(stored.path, fixture.checkout.path);
@@ -1588,10 +1803,19 @@ fn standalone_rebase_updates_the_base_and_keeps_the_interaction() {
     );
     assert!(fixture.path().join("upstream").exists());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Active
     );
-    assert!(!fixture.session.join(journal::INTEGRATION_FILE).exists());
+    assert!(fixture
+        .state
+        .store()
+        .integration_progress(&fixture.session)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -1604,10 +1828,18 @@ fn standalone_rebase_allows_a_checkout_shared_only_with_its_own_branches() {
     let (child, child_path) = fixture.branch_record(&fixture.id, CompletionState::Active);
     let (_, grandchild_path) = fixture.branch_record(&child, CompletionState::Active);
     for path in [&child_path, &grandchild_path] {
-        journal::store_session_checkout(path, &fixture.checkout).unwrap();
+        fixture
+            .state
+            .store()
+            .store_session_checkout(path, &fixture.checkout)
+            .unwrap();
     }
     let (_, unrelated_path) = fixture.branch_record("another-interaction", CompletionState::Active);
-    journal::store_session_checkout(&unrelated_path, &fixture.checkout).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_checkout(&unrelated_path, &fixture.checkout)
+        .unwrap();
 
     let error = fixture.state.start_rebase(&fixture.id).unwrap_err();
     assert!(
@@ -1620,12 +1852,19 @@ fn standalone_rebase_allows_a_checkout_shared_only_with_its_own_branches() {
         "a branch must not rebase its parent's checkout"
     );
 
-    journal::store_session_completed(&unrelated_path, CompletionState::Abandoned).unwrap();
+    fixture
+        .state
+        .store()
+        .store_session_completed(&unrelated_path, CompletionState::Abandoned)
+        .unwrap();
     fixture.state.start_rebase(&fixture.id).unwrap();
     let status = wait_for_rebase(&fixture);
     assert!(status.succeeded, "{}", status.message);
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -1642,7 +1881,11 @@ fn standalone_rebase_rejects_dirty_or_sealed_interactions() {
     std::fs::write(fixture.path().join("file"), "dirty\n").unwrap();
     assert!(fixture.state.start_rebase(&fixture.id).is_err());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
+            .unwrap(),
         Some(fixture.checkout.clone())
     );
     assert!(!fixture.session.join("rebase.json").exists());
@@ -1708,13 +1951,20 @@ fn standalone_rebase_restores_a_removed_checkout() {
     SystemGit
         .remove_worktree(&fixture.host, fixture.path())
         .unwrap();
-    journal::clear_session_worktree(&fixture.session).unwrap();
+    fixture
+        .state
+        .store()
+        .clear_session_worktree(&fixture.session)
+        .unwrap();
     fixture.state.start_rebase(&fixture.id).unwrap();
     let status = wait_for_rebase(&fixture);
     assert!(status.succeeded, "{}", status.message);
     assert!(fixture.path().exists());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .path,
@@ -1736,11 +1986,14 @@ fn standalone_rebase_records_the_pinned_source_even_if_the_branch_advances() {
             &fixture.id,
             fixture.checkout.clone(),
             &mut status,
-            &fixture.session.join("rebase.json"),
+            &fixture.session,
         )
         .unwrap();
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -1757,7 +2010,7 @@ fn standalone_rebase_resolves_conflicts_before_recording_the_base() {
     fixture.conflict();
     let source = git(&fixture.host, &["rev-parse", "main"]);
     let mut status = pending_rebase(source.clone());
-    let record = fixture.session.join("rebase.json");
+    let record = fixture.session.clone();
     let mut called = false;
     fixture
         .state
@@ -1772,11 +2025,14 @@ fn standalone_rebase_resolves_conflicts_before_recording_the_base() {
                 assert_eq!(status.source_commit, source);
                 assert!(SystemGit.rebase_in_progress(path)?);
                 assert_eq!(
-                    journal::read_session_checkout(&fixture.session)?,
+                    fixture
+                        .state
+                        .store()
+                        .read_session_checkout(&fixture.session)?,
                     Some(fixture.checkout.clone())
                 );
                 let progress: crate::protocol::RebaseStatus =
-                    serde_json::from_slice(&std::fs::read(&record)?)?;
+                    fixture.state.store().rebase_status(&record)?;
                 assert!(progress.message.contains("Conflicts found"));
                 status.output = "Resolved file; continuing the rebase".into();
                 std::fs::write(path.join("file"), "source and feature\n")?;
@@ -1788,11 +2044,14 @@ fn standalone_rebase_resolves_conflicts_before_recording_the_base() {
         .unwrap();
     assert!(called);
     let progress: crate::protocol::RebaseStatus =
-        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        fixture.state.store().rebase_status(&record).unwrap();
     assert_eq!(progress.output, "Resolved file; continuing the rebase");
     assert_eq!(status.output, progress.output);
     assert_eq!(
-        journal::read_session_checkout(&fixture.session)
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
             .unwrap()
             .unwrap()
             .branched_from
@@ -1821,7 +2080,7 @@ fn standalone_rebase_keeps_the_old_base_when_conflict_resolution_fails() {
             &fixture.id,
             fixture.checkout.clone(),
             &mut status,
-            &fixture.session.join("rebase.json"),
+            &fixture.session,
             |_, _, status| {
                 status.output = "I could not resolve this conflict".into();
                 anyhow::bail!("resolver stopped")
@@ -1830,7 +2089,11 @@ fn standalone_rebase_keeps_the_old_base_when_conflict_resolution_fails() {
         .is_err());
     assert_eq!(status.output, "I could not resolve this conflict");
     assert_eq!(
-        journal::read_session_checkout(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
+            .unwrap(),
         Some(fixture.checkout.clone())
     );
     assert!(SystemGit.rebase_in_progress(fixture.path()).unwrap());
@@ -1843,7 +2106,11 @@ fn standalone_rebase_refuses_an_unrelated_conflicted_rebase() {
     assert!(!SystemGit.rebase(fixture.path(), "main").unwrap());
     assert!(fixture.state.start_rebase(&fixture.id).is_err());
     assert_eq!(
-        journal::read_session_checkout(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_checkout(&fixture.session)
+            .unwrap(),
         Some(fixture.checkout.clone())
     );
     assert!(SystemGit.rebase_in_progress(fixture.path()).unwrap());
@@ -1870,19 +2137,31 @@ fn integration_rebases_squashes_cleans_up_and_seals() {
     );
     assert!(fixture.host.join("upstream").exists());
     assert!(!fixture.path().exists());
-    let integration = journal::read_session_integration(&fixture.session).unwrap();
+    let integration = fixture
+        .state
+        .stored_summary(&fixture.id)
+        .unwrap()
+        .integration
+        .unwrap();
     assert_eq!(integration.branch.as_deref(), Some("main"));
     assert_eq!(
         Some(integration.commit),
         SystemGit.commit(&fixture.host, "main").unwrap()
     );
-    assert!(journal::read_session_checkout(&fixture.session)
+    assert!(fixture
+        .state
+        .store()
+        .read_session_checkout(&fixture.session)
         .unwrap()
         .unwrap()
         .path
         .is_none());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Sealed
     );
     assert!(
@@ -1924,7 +2203,11 @@ fn rebase_conflicts_are_retained_and_can_be_resolved_then_integrated() {
     assert!(!SystemGit.rebase(fixture.path(), "main").unwrap());
     assert!(SystemGit.rebase_in_progress(fixture.path()).unwrap());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Active
     );
     std::fs::write(fixture.path().join("file"), "source and feature\n").unwrap();
@@ -1974,13 +2257,21 @@ fn cleanup_retry_after_worktree_removal_seals() {
     SystemGit
         .remove_worktree(&fixture.host, fixture.path())
         .unwrap();
-    journal::clear_session_worktree(&fixture.session).unwrap();
+    fixture
+        .state
+        .store()
+        .clear_session_worktree(&fixture.session)
+        .unwrap();
     fixture
         .state
         .run_integration(&fixture.id, progress)
         .unwrap();
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Sealed
     );
     assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "2");
@@ -2002,7 +2293,11 @@ fn cleanup_retry_does_not_create_another_squash_commit() {
         .run_integration(&fixture.id, progress)
         .is_err());
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Active
     );
     std::fs::remove_file(fixture.path().join("untracked")).unwrap();
@@ -2018,7 +2313,11 @@ fn cleanup_retry_does_not_create_another_squash_commit() {
         "approved message"
     );
     assert_eq!(
-        journal::read_session_completed(&fixture.session).unwrap(),
+        fixture
+            .state
+            .store()
+            .read_session_completed(&fixture.session)
+            .unwrap(),
         CompletionState::Sealed
     );
 }

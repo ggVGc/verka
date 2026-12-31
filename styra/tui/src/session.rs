@@ -1139,7 +1139,7 @@ pub fn branch_session(
     app.enter_list();
     // The first message names the branch, as it would a new Session.
     let mut name = branched.name.clone().unwrap_or_else(|| branched.id.clone());
-    if let Some(prompt_name) = styra_server::journal::name_from_message(Some(&message)) {
+    if let Some(prompt_name) = styra_server::name_from_message(Some(&message)) {
         match client.rename_session(&branched.id, Some(&prompt_name)) {
             Ok(renamed) => {
                 app.interactions

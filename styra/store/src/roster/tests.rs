@@ -5,7 +5,7 @@ fn store(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "styra-roster-{}-{name}-{}",
         std::process::id(),
-        crate::journal::now_ms()
+        crate::now_ms()
     ));
     std::fs::create_dir_all(&root).unwrap();
     root
@@ -62,15 +62,21 @@ fn a_mirrored_row_is_listed_again_by_the_next_run_as_stopped() {
     let session = root.join("session-a");
     std::fs::create_dir_all(&session).unwrap();
 
-    let mut journal = crate::journal::Journal::create(&session).unwrap();
+    let mut journal = Store::filesystem(&root).create_journal(&session).unwrap();
     journal.record_user_message("latest request").unwrap();
     drop(journal);
-    let sent_at = crate::journal::last_user_message_at_ms(&session).unwrap();
+    let sent_at = Store::filesystem(&root)
+        .last_user_message_at_ms(&session)
+        .unwrap();
     assert!(sent_at > 0);
     // A roster from before message times were reported has the default 0.
-    Roster::open(&root).publish(vec![(session, summary("session-a"), Default::default())]);
+    Roster::open(&Store::filesystem(&root)).publish(vec![(
+        session,
+        summary("session-a"),
+        Default::default(),
+    )]);
 
-    let restored = Roster::open(&root).restored(&InteractionQuery::default());
+    let restored = Roster::open(&Store::filesystem(&root)).restored(&InteractionQuery::default());
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].id, "session-a");
     assert_eq!(restored[0].activity, InteractionActivity::Stopped);
@@ -101,14 +107,18 @@ fn a_forgotten_row_does_not_survive_the_next_publish() {
     let root = store("forget");
     let session = root.join("session-b");
     std::fs::create_dir_all(&session).unwrap();
-    Roster::open(&root).publish(vec![(session, summary("session-b"), Default::default())]);
+    Roster::open(&Store::filesystem(&root)).publish(vec![(
+        session,
+        summary("session-b"),
+        Default::default(),
+    )]);
 
-    let roster = Roster::open(&root);
+    let roster = Roster::open(&Store::filesystem(&root));
     assert!(roster.holds("session-b"));
     roster.forget("session-b");
     roster.publish(Vec::new());
 
-    assert!(Roster::open(&root)
+    assert!(Roster::open(&Store::filesystem(&root))
         .restored(&InteractionQuery::default())
         .is_empty());
     std::fs::remove_dir_all(root).ok();
@@ -120,7 +130,9 @@ fn a_forgotten_row_does_not_survive_the_next_publish() {
 fn a_restored_row_can_be_marked_completed() {
     let root = store("complete");
     let host = store("complete-host");
-    let workspace = crate::workspace::create(&root, &host, Some("work".into())).unwrap();
+    let workspace = Store::filesystem(&root)
+        .create_workspace(&host, Some("work".into()), None)
+        .unwrap();
     let profile = crate::agent::Profile {
         name: "codex".into(),
         command: vec!["true".into()],
@@ -131,29 +143,37 @@ fn a_restored_row_can_be_marked_completed() {
         message_format: crate::agent::MessageFormat::PlainLine,
         single_turn: false,
     };
-    let (_, id) = crate::journal::Journal::create_in_workspace(
-        &root,
-        &workspace.id,
-        &profile,
-        &Selection {
-            provider: Provider::Codex,
-            model: "codex".into(),
-            effort: Effort::Medium,
-        },
-        None,
-    )
-    .unwrap();
-    let session = crate::workspace::sessions_dir(&root, &workspace.id).join(&id);
+    let (_, id) = Store::filesystem(&root)
+        .create_session(
+            &workspace.id,
+            &profile,
+            &Selection {
+                provider: Provider::Codex,
+                model: "codex".into(),
+                effort: Effort::Medium,
+            },
+            None,
+        )
+        .unwrap();
+    let session = Store::filesystem(&root)
+        .sessions_dir(&workspace.id)
+        .join(&id);
     let mut row = summary(&id);
     row.workspace_id = workspace.id.clone();
-    Roster::open(&root).publish(vec![(session.clone(), row, Default::default())]);
+    Roster::open(&Store::filesystem(&root)).publish(vec![(
+        session.clone(),
+        row,
+        Default::default(),
+    )]);
 
     // The roster's copy is an interaction snapshot, not another owner of
     // mutable Session metadata. A later rename is resolved directly from
     // the Session even though the mirrored row predates it.
-    crate::journal::store_session_name(&session, Some("Renamed after restart")).unwrap();
+    Store::filesystem(&root)
+        .store_session_name(&session, Some("Renamed after restart"))
+        .unwrap();
     assert_eq!(
-        Roster::open(&root).restored(&InteractionQuery::default())[0]
+        Roster::open(&Store::filesystem(&root)).restored(&InteractionQuery::default())[0]
             .name
             .as_deref(),
         Some("Renamed after restart")
@@ -161,8 +181,10 @@ fn a_restored_row_can_be_marked_completed() {
 
     // Likewise tags: retagging a stopped row must show on the roster that
     // is already open, not only after the next restart.
-    let roster = Roster::open(&root);
-    crate::journal::store_session_tags(&session, &["bug".into()]).unwrap();
+    let roster = Roster::open(&Store::filesystem(&root));
+    Store::filesystem(&root)
+        .store_session_tags(&session, &["bug".into()])
+        .unwrap();
     assert_eq!(
         roster.restored(&InteractionQuery::default())[0].tags,
         vec!["bug".to_owned()]
@@ -170,14 +192,16 @@ fn a_restored_row_can_be_marked_completed() {
 
     // Set from a live interaction, as `set_completed` does: written to the
     // Session's own metadata first, then mirrored onto the roster row.
-    crate::journal::store_session_completed(&session, CompletionState::Completed).unwrap();
-    let roster = Roster::open(&root);
+    Store::filesystem(&root)
+        .store_session_completed(&session, CompletionState::Completed)
+        .unwrap();
+    let roster = Roster::open(&Store::filesystem(&root));
     assert!(roster.set_completed(&id, CompletionState::Completed));
     roster.publish(Vec::new());
 
     // Read back fresh, the way the next run does — the mirrored row is
     // never itself the record of it.
-    let restored = Roster::open(&root).restored(&InteractionQuery::default());
+    let restored = Roster::open(&Store::filesystem(&root)).restored(&InteractionQuery::default());
     assert_eq!(restored[0].completed, CompletionState::Completed);
     assert_eq!(
         restored[0].activity_reason,
@@ -192,13 +216,13 @@ fn an_operator_can_pause_a_restored_row() {
     let root = store("pause");
     let session = root.join("session-pause");
     std::fs::create_dir_all(&session).unwrap();
-    Roster::open(&root).publish(vec![(
+    Roster::open(&Store::filesystem(&root)).publish(vec![(
         session,
         summary("session-pause"),
         Default::default(),
     )]);
 
-    let roster = Roster::open(&root);
+    let roster = Roster::open(&Store::filesystem(&root));
     assert!(roster.pause("session-pause"));
     let restored = roster.restored(&InteractionQuery::default());
     assert_eq!(restored[0].activity, InteractionActivity::Stopped);
@@ -218,11 +242,11 @@ fn a_query_leaves_out_the_rows_it_does_not_admit() {
     let open = root.join("session-open");
     std::fs::create_dir_all(&done).unwrap();
     std::fs::create_dir_all(&open).unwrap();
-    Roster::open(&root).publish(vec![
+    Roster::open(&Store::filesystem(&root)).publish(vec![
         (done, summary("session-done"), Default::default()),
         (open, summary("session-open"), Default::default()),
     ]);
-    let roster = Roster::open(&root);
+    let roster = Roster::open(&Store::filesystem(&root));
     assert!(roster.set_completed("session-done", CompletionState::Sealed));
 
     let ids = |query: InteractionQuery| {
@@ -264,17 +288,17 @@ fn publishing_keeps_the_rows_this_run_has_not_superseded() {
     let second = root.join("session-d");
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
-    Roster::open(&root).publish(vec![
+    Roster::open(&Store::filesystem(&root)).publish(vec![
         (first.clone(), summary("session-c"), Default::default()),
         (second, summary("session-d"), Default::default()),
     ]);
 
     // This run revived only one of the two.
-    let roster = Roster::open(&root);
+    let roster = Roster::open(&Store::filesystem(&root));
     roster.forget("session-c");
     roster.publish(vec![(first, summary("session-c"), Default::default())]);
 
-    let mut ids: Vec<String> = Roster::open(&root)
+    let mut ids: Vec<String> = Roster::open(&Store::filesystem(&root))
         .restored(&InteractionQuery::default())
         .into_iter()
         .map(|summary| summary.id)
@@ -299,7 +323,7 @@ fn a_restart_mid_turn_is_told_apart_from_one_between_turns() {
                     "selection":{"provider":"claude","model":"sonnet","effort":"medium"}}"#,
         )
         .unwrap();
-        let mut journal = crate::journal::Journal::create(&session).unwrap();
+        let mut journal = Store::filesystem(&root).create_journal(&session).unwrap();
         journal.record_user_message("do the thing").unwrap();
         for line in lines {
             journal.record_agent_line(line).unwrap();
@@ -308,7 +332,7 @@ fn a_restart_mid_turn_is_told_apart_from_one_between_turns() {
         summary.activity = InteractionActivity::Pending;
         (session, summary, Default::default())
     };
-    Roster::open(&root).publish(vec![
+    Roster::open(&Store::filesystem(&root)).publish(vec![
         row("session-cut", &[]),
         row(
             "session-idle",
@@ -316,7 +340,8 @@ fn a_restart_mid_turn_is_told_apart_from_one_between_turns() {
         ),
     ]);
 
-    let mut restored = Roster::open(&root).restored(&InteractionQuery::default());
+    let mut restored =
+        Roster::open(&Store::filesystem(&root)).restored(&InteractionQuery::default());
     restored.sort_by(|a, b| a.id.cmp(&b.id));
     let reasons: Vec<_> = restored
         .iter()
@@ -346,9 +371,9 @@ fn a_row_already_stopped_keeps_its_reason_across_a_restart() {
     let mut row = summary("session-stopped");
     row.activity = InteractionActivity::Stopped;
     row.activity_reason = Some(InteractionActivityReason::Interrupted);
-    Roster::open(&root).publish(vec![(session, row, Default::default())]);
+    Roster::open(&Store::filesystem(&root)).publish(vec![(session, row, Default::default())]);
 
-    let restored = Roster::open(&root).restored(&InteractionQuery::default());
+    let restored = Roster::open(&Store::filesystem(&root)).restored(&InteractionQuery::default());
     assert_eq!(restored[0].activity, InteractionActivity::Stopped);
     assert_eq!(
         restored[0].activity_reason,
@@ -365,14 +390,14 @@ fn a_row_whose_session_is_gone_is_dropped_on_the_way_in() {
     let root = store("stale");
     let session = root.join("session-e");
     std::fs::create_dir_all(&session).unwrap();
-    Roster::open(&root).publish(vec![(
+    Roster::open(&Store::filesystem(&root)).publish(vec![(
         session.clone(),
         summary("session-e"),
         Default::default(),
     )]);
     std::fs::remove_dir_all(&session).unwrap();
 
-    assert!(Roster::open(&root)
+    assert!(Roster::open(&Store::filesystem(&root))
         .restored(&InteractionQuery::default())
         .is_empty());
     std::fs::remove_dir_all(root).ok();
@@ -397,7 +422,7 @@ fn a_row_mirrored_with_the_policy_in_its_summary_keeps_it() {
     let row = serde_json::json!({ "session_path": session, "summary": summary });
     std::fs::write(root.join(ROSTER_FILE), format!("{row}\n")).unwrap();
 
-    let roster = Roster::open(&root);
+    let roster = Roster::open(&Store::filesystem(&root));
     let driva = roster.driva("session-f").expect("the row is restored");
     assert_eq!(driva.isolation_backend, "bwrap");
     assert_eq!(driva.command, vec!["claude".to_owned()]);

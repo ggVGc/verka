@@ -8,7 +8,7 @@ fn stub_profile(provider: Provider) -> Profile {
     let directory = std::env::temp_dir().join(format!(
         "styra-errand-stub-{}-{}",
         std::process::id(),
-        crate::journal::now_ms()
+        styra_store::now_ms()
     ));
     std::fs::create_dir_all(&directory).unwrap();
     let executable = directory.join(provider.executable());

@@ -2576,6 +2576,7 @@ dependencies = [
  "protocol",
  "serde",
  "serde_json",
+ "styra-store",
  "tempfile",
  "time",
  "toml",
@@ -2728,6 +2729,19 @@ dependencies = [
  "ratatui",
  "styra-ui",
  "tempfile",
+]
+
+[[package]]
+name = "styra-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "protocol",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -3211,6 +3225,7 @@ dependencies = [
  "serde_json",
  "server",
  "styra-diff",
+ "styra-store",
  "styra-ui",
  "tempfile",
  "tracing",

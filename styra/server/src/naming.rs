@@ -18,7 +18,7 @@
 //! Naming is never allowed to be the reason a launch fails or hangs — the agent
 //! may be uninstalled, logged out, out of quota, or slow. Every failure falls
 //! back to the prompt's own leading words: as a branch topic here, and as a
-//! Session name through [`crate::journal::name_from_message`], which shows the
+//! Session name through [`styra_store::name_from_message`], which shows the
 //! prompt as the operator wrote it and is the better of the two to read. So a
 //! fallback topic names a branch but never a Session.
 

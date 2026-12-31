@@ -44,3 +44,4 @@ styra-ui.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+styra-store = { path = "../store" }

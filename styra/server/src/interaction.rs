@@ -15,7 +15,6 @@
 
 use crate::agent::{MountSpec, Profile, Selection};
 use crate::event::{decode_line, AgentEvent, BranchDirection};
-use crate::journal::Journal;
 use crate::protocol::{
     AttributedMount, AttributedVariable, BaseCapability, BaseEntry, Direction, DrivaOptions,
     InteractionEnd, InteractionUpdate, LogEntry, MountOrigin, RawLine, VariableOrigin,
@@ -35,6 +34,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use styra_store::Journal;
 
 #[cfg(not(test))]
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -246,7 +246,6 @@ impl Interaction {
         backend: Box<dyn Isolation + Send>,
         journal: Journal,
         session_id: String,
-        diagnostics_path: PathBuf,
     ) -> Result<(Interaction, Receiver<InteractionUpdate>)> {
         let broker_control = spec
             .broker
@@ -276,6 +275,7 @@ impl Interaction {
         let (updates, receiver) = channel();
         let (stdout_drained, wait_for_stdout) = channel();
         let (stderr_drained, wait_for_stderr) = channel();
+        let mut diagnostics = journal.diagnostics().ok();
         let journal = Arc::new(Mutex::new(journal));
         let stdin = Arc::new(Mutex::new(Some(stdin_write)));
         let execution_control = Arc::new(ExecutionControl::default());
@@ -313,7 +313,6 @@ impl Interaction {
         let stderr = std::thread::Builder::new()
             .name("styra-stderr".into())
             .spawn(move || {
-                let mut diagnostics = File::create(&diagnostics_path).ok();
                 let mut lines = BufReader::new(stderr_read);
                 let mut line = String::new();
                 loop {
@@ -404,10 +403,9 @@ impl Interaction {
                                 if let AgentEvent::ThreadStarted { thread_id, .. } =
                                     decode_line(protocol, raw)
                                 {
-                                    if let Err(error) = crate::journal::store_provider_session_id(
-                                        journal.path(),
-                                        &thread_id,
-                                    ) {
+                                    if let Err(error) =
+                                        journal.store_provider_session_id(&thread_id)
+                                    {
                                         let _ = reader_updates.send(InteractionUpdate::Log(
                                             LogEntry::error(format!(
                                                 "could not store provider session id: {error:#}"
@@ -419,7 +417,7 @@ impl Interaction {
                             let raw_line = RawLine {
                                 direction: Direction::FromAgent,
                                 text: raw.to_owned(),
-                                at_ms: crate::journal::now_ms(),
+                                at_ms: styra_store::now_ms(),
                             };
                             if reader_updates
                                 .send(InteractionUpdate::Raw(raw_line))
@@ -657,7 +655,7 @@ impl Interaction {
             text: String::from_utf8_lossy(&bytes)
                 .trim_end_matches(['\r', '\n'])
                 .to_owned(),
-            at_ms: crate::journal::now_ms(),
+            at_ms: styra_store::now_ms(),
         }));
         let mut guard = self.stdin.lock().expect("interaction stdin lock poisoned");
         let writer = guard
@@ -803,7 +801,7 @@ fn apply_appserver_actions(
                 let _ = updates.send(InteractionUpdate::Raw(RawLine {
                     direction: Direction::ToAgent,
                     text: line.clone(),
-                    at_ms: crate::journal::now_ms(),
+                    at_ms: styra_store::now_ms(),
                 }));
                 if let Ok(mut guard) = stdin.lock() {
                     if let Some(writer) = guard.as_mut() {

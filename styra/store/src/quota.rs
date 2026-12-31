@@ -63,6 +63,7 @@
 
 use crate::agent::Provider;
 use crate::protocol::{QuotaEvent, QuotaStatus};
+use crate::Store;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -134,7 +135,7 @@ pub struct WindowReset {
     /// The window as the provider names it, matching [`QuotaEvent::window`].
     pub window: String,
     /// When it was called usable again, which is the reset the provider
-    /// reported plus [`RESET_GRACE_MS`] — or the moment the provider itself
+    /// reported plus `RESET_GRACE_MS` — or the moment the provider itself
     /// said the window was allowing work again, whichever came first.
     pub at_ms: u64,
 }
@@ -170,7 +171,7 @@ pub struct QuotaLog {
     /// Where the readings are kept between runs. `None` for a log that exists
     /// only for the life of the process, which is what the tests and a server
     /// with no store want.
-    path: Option<PathBuf>,
+    path: Option<(Store, PathBuf)>,
     entries: Mutex<VecDeque<QuotaEvent>>,
     /// The last reading reported to the operator per provider window, as its
     /// status and its usage decile. A window whose reading lands on the same
@@ -179,7 +180,7 @@ pub struct QuotaLog {
     /// account's Claude limit says nothing about its Codex one.
     reported: Mutex<HashMap<(Provider, String), (QuotaStatus, u8)>>,
     /// For each window that has refused work, the moment it is expected to
-    /// take it again: the reset it reported plus [`RESET_GRACE_MS`], brought
+    /// take it again: the reset it reported plus `RESET_GRACE_MS`, brought
     /// forward if the provider itself says the window is allowing work again.
     /// Drained by [`QuotaLog::resets`], so an entry here is a reset nobody has
     /// been told about yet.
@@ -198,9 +199,9 @@ impl QuotaLog {
     /// half-written one is not worth refusing to start over: a quota reading
     /// is a live figure that the providers will volunteer again within a turn,
     /// so a damaged log is reported and then replaced by what this run sees.
-    pub fn open(store_root: &Path) -> Self {
-        let path = store_root.join(QUOTA_FILE);
-        let mut entries = match read(&path) {
+    pub fn open(store: &Store) -> Self {
+        let path = store.root.join(QUOTA_FILE);
+        let mut entries = match read(store, &path) {
             Ok(entries) => entries,
             Err(error) => {
                 eprintln!("styra-server: reopening the quota log: {error:#}");
@@ -212,7 +213,7 @@ impl QuotaLog {
         // the way out.
         trim(&mut entries);
         Self {
-            path: Some(path),
+            path: Some((store.clone(), path)),
             entries: Mutex::new(entries),
             // Deliberately not restored: the announcements a previous run made
             // went to interactions that no longer exist, so a window still
@@ -363,7 +364,7 @@ impl QuotaLog {
         let mut entries = self.entries.lock().expect("quota log lock poisoned");
         entries.push_back(reading);
         trim(&mut entries);
-        let Some(path) = &self.path else {
+        let Some((store, path)) = &self.path else {
             return;
         };
         // Written under the lock, so that concurrent readings on two
@@ -371,7 +372,7 @@ impl QuotaLog {
         // it disagreeing with memory. The file is bounded by `CAPACITY`, so
         // rewriting it whole is cheaper than the parsing that produced the
         // reading.
-        if let Err(error) = write(path, &entries) {
+        if let Err(error) = write(store, path, &entries) {
             eprintln!("styra-server: keeping the quota log: {error:#}");
         }
     }
@@ -451,8 +452,8 @@ fn trim(entries: &mut VecDeque<QuotaEvent>) {
 /// One JSON object per line, as the journals are written: an entry the current
 /// build cannot parse is skipped rather than failing the whole file, so a
 /// reading whose shape has since changed costs its own line and no more.
-fn read(path: &Path) -> Result<VecDeque<QuotaEvent>> {
-    let text = match std::fs::read_to_string(path) {
+fn read(store: &Store, path: &Path) -> Result<VecDeque<QuotaEvent>> {
+    let text = match store.backend.read_to_string(path) {
         Ok(text) => text,
         // No file is the ordinary first run, not a problem to report.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(VecDeque::new()),
@@ -467,28 +468,20 @@ fn read(path: &Path) -> Result<VecDeque<QuotaEvent>> {
 
 /// Publish the whole log, atomically: a reader (this daemon's next run) must
 /// never see a file half-written by a reading that arrived mid-rewrite.
-fn write(path: &Path, entries: &VecDeque<QuotaEvent>) -> Result<()> {
+fn write(store: &Store, path: &Path, entries: &VecDeque<QuotaEvent>) -> Result<()> {
     let mut text = String::new();
     for reading in entries {
         text.push_str(&serde_json::to_string(reading).context("serializing a quota reading")?);
         text.push('\n');
     }
     let directory = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(directory)
+    store
+        .backend
+        .create_dir_all(directory)
         .with_context(|| format!("creating {}", directory.display()))?;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let temporary = directory.join(format!(
-        ".{QUOTA_FILE}.tmp-{}-{}",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&temporary, text).with_context(|| format!("writing {}", temporary.display()))?;
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        std::fs::remove_file(&temporary).ok();
-        return Err(error).with_context(|| format!("publishing {}", path.display()));
-    }
-    Ok(())
+    store
+        .replace(path, text.as_bytes())
+        .with_context(|| format!("publishing {}", path.display()))
 }
 
 /// Read the quota figures out of one agent line, if it carries any.
