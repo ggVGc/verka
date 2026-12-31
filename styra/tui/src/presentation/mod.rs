@@ -508,6 +508,7 @@ fn modal_input(app: &App) -> styra_ui::modal_input::ModalInput<'_> {
 
 /// Map a running microphone capture to the meter that replaces the message
 /// box while it runs.
+#[cfg(feature = "audio")]
 fn recording(recorded: &crate::audio::Recorded) -> styra_ui::recording::RecordingView {
     styra_ui::recording::RecordingView {
         level: recorded.level,
@@ -800,7 +801,10 @@ fn draw_main(
         background: background.as_deref(),
     };
     let launcher = app.launcher.as_ref().map(launcher_view);
+    #[cfg(feature = "audio")]
     let capture = app.recording.as_ref().map(recording);
+    #[cfg(not(feature = "audio"))]
+    let capture: Option<styra_ui::recording::RecordingView> = None;
     let input = ((app.focus == Focus::Input || app.branch_prompt.is_some()) && capture.is_none())
         .then(|| modal_input(app));
     let insert = app.insert.as_ref().map(|prompt| match prompt.state() {

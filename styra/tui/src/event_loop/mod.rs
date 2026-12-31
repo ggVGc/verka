@@ -10,6 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::app::{App, LaunchPolicy};
+#[cfg(feature = "audio")]
 use crate::audio::AudioInput;
 use crate::config::Configuration;
 use crate::edit_report::EditReports;
@@ -107,6 +108,7 @@ struct Loop<'a> {
     launch_effects: LaunchEffects,
     interactions_poll: InteractionsPoll,
     edit_reports: EditReports,
+    #[cfg(feature = "audio")]
     audio: AudioInput,
     pending_fold: bool,
     /// Keys the action menu chose, still to be handled as if they were typed.
@@ -165,6 +167,7 @@ impl<'a> Loop<'a> {
             launch_effects: LaunchEffects::new(client.clone()),
             interactions_poll: InteractionsPoll::new(client.clone()),
             edit_reports: EditReports::new(),
+            #[cfg(feature = "audio")]
             audio: AudioInput::new(),
             pending_fold: false,
             replay: VecDeque::new(),

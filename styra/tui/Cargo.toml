@@ -7,8 +7,10 @@ description = "A terminal interface for interactive, isolated agent sessions"
 [features]
 default = ["renderer"]
 renderer = ["styra-ui/renderer", "styra-diff/renderer"]
-vulkan = ["server/vulkan"]
-rocm = ["server/rocm"]
+# Recording a message from the microphone, and the server's transcription of it.
+audio = ["dep:cpal", "dep:hound", "dep:tempfile", "server/audio"]
+vulkan = ["audio", "server/vulkan"]
+rocm = ["audio", "server/rocm"]
 
 [lib]
 name = "styra_tui"
@@ -25,17 +27,20 @@ anyhow.workspace = true
 driva.workspace = true
 base64.workspace = true
 clap.workspace = true
-cpal.workspace = true
-hound.workspace = true
+cpal = { workspace = true, optional = true }
+hound = { workspace = true, optional = true }
 libc.workspace = true
 pulldown-cmark.workspace = true
 crossterm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 server.workspace = true
 protocol.workspace = true
 styra-diff.workspace = true
 styra-ui.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

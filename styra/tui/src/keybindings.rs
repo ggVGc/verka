@@ -197,13 +197,18 @@ bindings! { ANSWER = "Typed answer";
 }
 
 bindings! { MESSAGE_EDITOR = "Message editor";
+    #[cfg(feature = "audio")]
     EDITOR_RECORD: [Key::ctrl('r')]
         => Action::EditorRecord;
+    #[cfg(feature = "audio")]
     EDITOR_RECORD_FINISH: [Key::code(KeyCode::Enter)] ("while recording")
         => Action::EditorRecordFinish;
+    #[cfg(feature = "audio")]
     EDITOR_RECORD_CANCEL: [Key::code(KeyCode::Esc)] ("while recording") => Action::EditorRecordCancel;
+    #[cfg(feature = "audio")]
     EDITOR_RECORD_LOUDER: [Key::code(KeyCode::Up), Key::ch('+'), Key::ch('=')] ("while recording")
         => Action::EditorRecordLouder;
+    #[cfg(feature = "audio")]
     EDITOR_RECORD_QUIETER: [Key::code(KeyCode::Down), Key::ch('-')] ("while recording")
         => Action::EditorRecordQuieter;
     EDITOR_CONTRACT: [Key::ctrl('t')]

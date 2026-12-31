@@ -1525,6 +1525,22 @@ fn opening_a_session_reports_its_recorded_launch_policy() {
     assert_eq!(loaded.launch, Some(launch));
 }
 
+/// A client cannot tell how its server was built, so the refusal has to say.
+#[cfg(not(feature = "audio"))]
+#[test]
+fn a_server_without_audio_says_how_to_get_it() {
+    let store = temp_path("no-audio");
+    let state = ServerState::new(store.clone(), store.with_extension("sock"));
+
+    let error = state
+        .handle(Request::TranscribeAudio {
+            path: "/tmp/note.wav".into(),
+        })
+        .unwrap_err();
+
+    assert!(error.to_string().contains("--features audio"), "{error}");
+}
+
 #[test]
 fn finishing_an_interaction_requires_stopping_it_first() {
     let fixture = stored_session("finish-live");

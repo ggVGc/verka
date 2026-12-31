@@ -152,6 +152,10 @@ demand: the weights are fetched separately by
 `styra-transcribe --download-model`, and a request made before that fails
 naming the command to run.
 
+Transcription is compiled in only by the `audio` Cargo feature, which is off
+by default. A server built without it still knows the request, and answers it
+with an error saying how to rebuild.
+
 The client also reports recording start, stop, and client-side capture
 failures so the server can print the whole lifecycle. A manually run server
 prints those lines to its terminal; the automatically spawned daemon redirects

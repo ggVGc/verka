@@ -34,7 +34,10 @@ impl Loop<'_> {
         self.dirty |= app.interactions.expire_flashes();
         self.dirty |= self.launch_effects.apply_ready(app, workspace_id);
         self.dirty |= self.edit_reports.apply_ready(app);
-        self.dirty |= self.audio.apply_ready(app, self.client);
+        #[cfg(feature = "audio")]
+        {
+            self.dirty |= self.audio.apply_ready(app, self.client);
+        }
         // Workspace launch policy is a server-owned read model. Refresh it
         // independently of input so edits from another Styra client flow into
         // this Driva view and invalidate its planned options.

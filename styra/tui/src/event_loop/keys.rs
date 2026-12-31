@@ -109,6 +109,7 @@ fn reference_available(app: &App) -> bool {
 }
 
 /// Recording shortcuts belong to both message composers.
+#[cfg(feature = "audio")]
 fn handle_audio_key(
     audio: &mut crate::audio::AudioInput,
     app: &mut App,
@@ -233,9 +234,11 @@ impl Loop<'_> {
             return Ok(Handled::Done);
         }
         if app.branch_prompt.is_some() {
-            if !handle_audio_key(&mut self.audio, app, client, key) {
-                input::handle_branch_prompt_key(app, client, key);
+            #[cfg(feature = "audio")]
+            if handle_audio_key(&mut self.audio, app, client, key) {
+                return Ok(Handled::Done);
             }
+            input::handle_branch_prompt_key(app, client, key);
             return Ok(Handled::Done);
         }
         // The link menu is modal over link navigation, so it owns the keys
@@ -331,6 +334,7 @@ impl Loop<'_> {
     fn message_key(&mut self, key: KeyEvent, workspace_id: &str) {
         let app = &mut *self.app;
         let client = self.client;
+        #[cfg(feature = "audio")]
         if handle_audio_key(&mut self.audio, app, client, key) {
             return;
         }

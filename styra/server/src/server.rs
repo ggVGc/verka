@@ -4736,6 +4736,12 @@ impl ServerState {
                 journal::write_composer(&summary.path, &composer)?;
                 Ok(Response::SessionComposerStored)
             }
+            #[cfg(not(feature = "audio"))]
+            Request::TranscribeAudio { .. } => anyhow::bail!(
+                "this Styra server was built without audio transcription; \
+                 rebuild it with `--features audio`"
+            ),
+            #[cfg(feature = "audio")]
             Request::TranscribeAudio { path } => {
                 self.audio_log(format!("transcribing {}", path.display()));
                 match styra_transcription::transcribe(&path) {

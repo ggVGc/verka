@@ -11,15 +11,19 @@ path = "src/lib.rs"
 [[bin]]
 name = "styra-transcribe"
 path = "src/bin/styra-transcribe.rs"
+required-features = ["audio"]
 
 [features]
 default = []
-vulkan = ["whisper-rs/vulkan"]
-rocm = ["whisper-rs/hipblas"]
+# Everything this crate does. Off by default, leaving the crate empty, so that
+# a plain workspace build does not compile whisper.cpp.
+audio = ["dep:anyhow", "dep:hf-hub", "dep:libc", "dep:rodio", "dep:whisper-rs"]
+vulkan = ["audio", "whisper-rs/vulkan"]
+rocm = ["audio", "whisper-rs/hipblas"]
 
 [dependencies]
-anyhow.workspace = true
-hf-hub.workspace = true
-libc.workspace = true
-rodio.workspace = true
-whisper-rs.workspace = true
+anyhow = { workspace = true, optional = true }
+hf-hub = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+rodio = { workspace = true, optional = true }
+whisper-rs = { workspace = true, optional = true }

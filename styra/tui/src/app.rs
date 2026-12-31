@@ -27,6 +27,7 @@ use styra_ui::search::Search;
 
 use crate::activity::{Activity, RateLimit, Status, StopReason};
 use crate::answer::AnswerView;
+#[cfg(feature = "audio")]
 use crate::audio::Recorded;
 use crate::branch::BranchPrompt;
 use crate::composer::Composer;
@@ -386,6 +387,7 @@ pub struct App {
     /// While it is set the message box is the level meter, and the keys that
     /// would type into the box finish, cancel, or boost the recording instead:
     /// there is no text being edited to compete with them.
+    #[cfg(feature = "audio")]
     pub recording: Option<Recorded>,
     /// What the client is blocked doing, while a synchronous call the operator
     /// started is running — creating a Git workspace, above all. While it is
@@ -687,6 +689,7 @@ impl App {
             branch_prompt: None,
             branch_log: None,
             turn_snapshot: None,
+            #[cfg(feature = "audio")]
             recording: None,
             busy: None,
             insert: None,

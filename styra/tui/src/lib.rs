@@ -15,6 +15,7 @@ mod actions;
 mod activity;
 mod answer;
 mod app;
+#[cfg(feature = "audio")]
 mod audio;
 mod branch;
 mod branch_log;

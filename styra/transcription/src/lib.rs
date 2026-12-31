@@ -9,8 +9,9 @@
 //! It is a crate of its own rather than a module of the server because it
 //! shares nothing with the session runner but the request that asks for it,
 //! and because it carries a model runtime and an audio decoder that nothing
-//! else in Styra has any use for. Builds are CPU-only unless the `vulkan` or
-//! `rocm` feature selects a whisper.cpp GPU backend.
+//! else in Styra has any use for. For the same reason it is empty unless the
+//! `audio` feature is on. Builds are CPU-only unless the `vulkan` or `rocm`
+//! feature, each of which implies `audio`, selects a whisper.cpp GPU backend.
 //!
 //! The model is large enough that loading it is the expensive part, so one
 //! context is loaded on first use and kept for the life of the process.
@@ -20,6 +21,7 @@
 //! saying so. An operator who presses record and waits should be waiting on
 //! their own machine, not on a multi-gigabyte download they did not ask for
 //! and cannot see the progress of from inside the editor.
+#![cfg(feature = "audio")]
 
 use anyhow::{bail, Context, Result};
 use hf_hub::{api::sync::Api, Cache};

@@ -84,7 +84,13 @@ converts its history into that agent's format as a sibling Session, and the
 view follows the sibling — the conversation comes along, and both Sessions keep
 a marker naming the other.
 `Ctrl+T` asks the message's reply to have a shape: text, lines, files, or JSON.
-`Ctrl+R` in the message editor opens the system's default audio input and starts
+
+Voice messages are an optional feature, left out of a normal build: without it
+`Ctrl+R` does nothing in the message editor, and `styra-transcribe` is not
+built. To include it, build the workspace with
+`cargo build --release --workspace --features audio` and restart a daemon that
+is already running. `styra` and `styra-server` both need it.
+`Ctrl+R` in the message editor then opens the system's default audio input and starts
 recording; press `Ctrl+R` again to stop. `styra-server` transcribes
 the temporary recording with a local Whisper model and the text is inserted
 into the draft —
@@ -95,14 +101,15 @@ as missing rather than starting a download nobody asked for. The default model
 is Whisper `large-v3-turbo-q5_0`: large-v3-turbo accuracy with a roughly 548 MB
 quantized model suitable for an integrated GPU. `STYRA_WHISPER_MODEL` selects
 another model such as `base`, `tiny-q5_1`, or `small`, and applies to both the
-download and the transcription, so set it for both. A normal build uses the
-CPU. Build the workspace with `--features transcription/vulkan` to use a Vulkan
-GPU (including AMD GPUs), or with `--features transcription/rocm` to use an
-installed ROCm toolchain. An accelerated build selects the GPU automatically;
+download and the transcription, so set it for both. An `audio` build uses the
+CPU. Build the workspace with `--features vulkan` instead to use a Vulkan
+GPU (including AMD GPUs), or with `--features rocm` to use an
+installed ROCm toolchain; either includes `audio`. An accelerated build selects the GPU automatically;
 `STYRA_WHISPER_DEVICE=cpu` forces its CPU fallback and `gpu` requires an
 accelerated build.
 `styra-transcribe FILE` prints the transcript of a file on its own, without a
 server or a session.
+
 `/cd DIR` changes the working directory of an idle Codex interaction; relative
 paths are from the Workspace root and absolute paths must remain inside it.
 
@@ -129,7 +136,7 @@ where `Space` keeps its own link menu.
 | Key | Use |
 | --- | --- |
 | `Enter` / `Ctrl+Enter` / `Alt+Enter` | send message / send it in a new Git workspace and branch (later in a Session, as `Ctrl+W` does, then sends; refused while the agent is mid-turn) / insert editor newline |
-| `Ctrl+R` (message editor) | start/stop recording and insert its transcript |
+| `Ctrl+R` (message editor, `audio` builds) | start/stop recording and insert its transcript |
 | `Ctrl+W` (existing session) | create and associate a linked workspace and branch, then restart the interaction in it; reports when one already exists |
 | `Alt+B` (new interaction) | choose the local branch the new interaction's worktree starts from, newest commits first and typed at; sending then makes a fresh worktree of that branch with `Enter` or `Ctrl+Enter`. The header names it as `<branch> (base)`; the first row, `Default`, goes back to the usual starting point |
 | `Up`/`Down`, `Ctrl+W` | message history; delete previous word |

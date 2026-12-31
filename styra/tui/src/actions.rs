@@ -151,10 +151,15 @@ pub(crate) enum Action {
     AnswerAsFiles,
     AnswerAsJson,
     AnswerReread,
+    #[cfg(feature = "audio")]
     EditorRecord,
+    #[cfg(feature = "audio")]
     EditorRecordFinish,
+    #[cfg(feature = "audio")]
     EditorRecordCancel,
+    #[cfg(feature = "audio")]
     EditorRecordLouder,
+    #[cfg(feature = "audio")]
     EditorRecordQuieter,
     EditorContract,
     EditorSend,
@@ -496,10 +501,15 @@ impl Action {
             Self::AnswerAsFiles => "re-read as files",
             Self::AnswerAsJson => "re-read as json",
             Self::AnswerReread => "re-read as the turn asked",
+            #[cfg(feature = "audio")]
             Self::EditorRecord => "record from the microphone; the box becomes a level meter",
+            #[cfg(feature = "audio")]
             Self::EditorRecordFinish => "transcribe into the message",
+            #[cfg(feature = "audio")]
             Self::EditorRecordCancel => "discard the recording",
+            #[cfg(feature = "audio")]
             Self::EditorRecordLouder => "boost a quiet input",
+            #[cfg(feature = "audio")]
             Self::EditorRecordQuieter => "take a loud input down",
             Self::EditorContract => "ask this message's reply for a shape (text/lines/files/json)",
             Self::EditorSend => "send message",

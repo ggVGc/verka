@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::keys::message_paste_active;
 use super::Loop;
 use crate::app::App;
+#[cfg(feature = "audio")]
 use crate::audio::AudioInput;
 use crate::presentation;
 use styra_ui::Ui;
@@ -23,6 +24,7 @@ pub(super) const KEY_POLL: Duration = Duration::from_millis(100);
 /// These frames cost nothing but a repaint: they ask the device for the level
 /// it has already measured, and nothing else about the loop's round happens in
 /// them.
+#[cfg(feature = "audio")]
 const METER_FRAME: Duration = Duration::from_millis(25);
 
 /// How often a frame whose text is read off the clock is repainted for that
@@ -68,7 +70,7 @@ impl Loop<'_> {
     pub(super) fn draw(&mut self) -> Result<()> {
         // A capture paints its own frames at the meter's rate, so the round's
         // own frame would be one more painting of what is already there.
-        if !self.dirty || self.audio.is_recording() {
+        if !self.dirty || self.recording() {
             return Ok(());
         }
         let app = &mut *self.app;
@@ -117,17 +119,15 @@ impl Loop<'_> {
     /// or one from the terminal. Pastes and resizes are taken care of here;
     /// anything else that is not a press ends the round with nothing to do.
     pub(super) fn next_key(&mut self) -> Result<Option<KeyEvent>> {
-        let paste_active = message_paste_active(self.app) && !self.audio.is_recording();
+        let paste_active = message_paste_active(self.app) && !self.recording();
         if self.bracketed_paste != paste_active {
             self.terminal.set_bracketed_paste(paste_active)?;
             self.bracketed_paste = paste_active;
         }
         let waited = if let Some(key) = self.replay.pop_front() {
             Some(Event::Key(key))
-        } else if self.audio.is_recording() {
-            meter_frames(self.terminal, self.app, &mut self.audio)?
         } else {
-            self.terminal.poll_event(KEY_POLL)?
+            self.wait_for_event()?
         };
         Ok(match waited {
             // A terminal that changed size has to be repainted, and nothing
@@ -147,6 +147,26 @@ impl Loop<'_> {
             _ => None,
         })
     }
+
+    /// Wait up to [`KEY_POLL`] for the terminal, keeping the level meter
+    /// moving meanwhile if a capture is running.
+    fn wait_for_event(&mut self) -> Result<Option<Event>> {
+        #[cfg(feature = "audio")]
+        if self.recording() {
+            return meter_frames(self.terminal, self.app, &mut self.audio);
+        }
+        Ok(self.terminal.poll_event(KEY_POLL)?)
+    }
+
+    /// Whether a microphone capture is running, which it never is in a build
+    /// without the `audio` feature.
+    fn recording(&self) -> bool {
+        #[cfg(feature = "audio")]
+        let recording = self.audio.is_recording();
+        #[cfg(not(feature = "audio"))]
+        let recording = false;
+        recording
+    }
 }
 
 /// Wait out one round's [`KEY_POLL`] in short frames, repainting the level
@@ -156,6 +176,7 @@ impl Loop<'_> {
 /// Only called while a capture is running, and a capture is only ever running
 /// with the message box up: no other window can be on screen to repaint the
 /// wrong thing over.
+#[cfg(feature = "audio")]
 fn meter_frames(
     terminal: &mut dyn Ui,
     app: &mut App,

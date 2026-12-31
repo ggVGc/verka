@@ -526,6 +526,7 @@ fn entering_input_supplies_message_box_data() {
 /// A recording takes the message box's place rather than sitting beside
 /// it: the box's keys belong to the capture while it runs, so leaving the
 /// buffer on screen would offer typing that does not happen.
+#[cfg(feature = "audio")]
 #[test]
 fn a_running_recording_replaces_the_message_box() {
     let mut app = test_support::app("s1");

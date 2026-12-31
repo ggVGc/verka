@@ -211,8 +211,13 @@ impl Binding {
 ///     NARROW: [Key::ch('v')] ("preview open") => Action::Example;
 ///     ONE_WINDOW: [Key::ch('v')] in [Window::Raw] => Action::Example;
 ///     NOT_THERE: [Key::ch('i')] except [Window::Preview] => Action::Example;
+///     #[cfg(feature = "example")]
+///     OPTIONAL: [Key::ch('x')] => Action::Example;
 /// }
 /// ```
+///
+/// Attributes apply to the binding and to its row alike, so a `cfg` takes a
+/// command out of the reference along with its key.
 macro_rules! bindings {
     (@label) => { None };
     (@label $label:literal) => { Some($label) };
@@ -246,7 +251,7 @@ macro_rules! bindings {
         #[allow(dead_code)]
         const $rows: &[ReferenceRow] = &[
             ReferenceRow::Section($title),
-            $(ReferenceRow::Binding(&$name),)*
+            $($(#[$meta])* ReferenceRow::Binding(&$name),)*
         ];
     };
 }
