@@ -1,3 +1,4 @@
+- Problem: If workspace mounts sub-directory of git repo writable, then rebase fails, if edits are needed in locations outside of the mounted dir.
 - Before implementation, make agent present changes in a structured format:
   - Which modules and functions will be edited how and why.
   - While files added, removed etc.
