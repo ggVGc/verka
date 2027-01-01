@@ -32,17 +32,12 @@ fn signs_are_green_and_red_and_the_code_is_highlighted() {
 
     assert_eq!(lines.len(), 3);
     assert_eq!(lines[1].spans[0].content.as_ref(), "-");
-    assert_eq!(
-        lines[1].spans[0].style.fg,
-        blended_style(
-            faded_style(Style::default().fg(theme::ERROR), 3),
-            theme::DIFF_REMOVED_FOREGROUND_TINT,
-            4,
-        )
-        .fg
-    );
+    assert_eq!(lines[1].spans[0].style.fg, Some(theme::DIFF_REMOVED_SIGN));
+    // Removed code keeps the same syntax colors as added code.
+    assert_eq!(lines[1].spans[1].content, lines[2].spans[1].content);
+    assert_eq!(lines[1].spans[1].style.fg, lines[2].spans[1].style.fg);
     assert_eq!(lines[2].spans[0].content.as_ref(), "+");
-    assert_eq!(lines[2].spans[0].style.fg, Some(theme::SUCCESS));
+    assert_eq!(lines[2].spans[0].style.fg, Some(theme::DIFF_ADDED_SIGN));
     assert!(lines[2].spans.len() > 3, "tokenized: {:?}", lines[2].spans);
     assert_eq!(text(&lines[2]), "+fn new() -> u32 { 2 }");
 }
@@ -127,8 +122,16 @@ fn whole_file_changes_are_unbanded_but_highlighted() {
     };
 
     for (code, sign, background) in [
-        ("+fn new() {}", theme::SUCCESS, theme::DIFF_ADDED_BACKGROUND),
-        ("-fn old() {}", theme::ERROR, theme::DIFF_REMOVED_BACKGROUND),
+        (
+            "+fn new() {}",
+            theme::DIFF_ADDED_SIGN,
+            theme::DIFF_ADDED_BACKGROUND,
+        ),
+        (
+            "-fn old() {}",
+            theme::DIFF_REMOVED_SIGN,
+            theme::DIFF_REMOVED_BACKGROUND,
+        ),
     ] {
         let line = row(code);
         assert_eq!(line.style.bg, None, "{code}");
@@ -176,22 +179,14 @@ fn elixir_sources_and_scripts_are_highlighted_with_diff_cues() {
         assert_eq!(text(&lines[1]), "1 -def old, do: :old");
         assert_eq!(text(&lines[2]), "1 +def new, do: :new");
         assert_eq!(text(&lines[3]), "2  # comment");
-        assert_eq!(
-            lines[1].spans[1].style.fg,
-            blended_style(
-                faded_style(Style::default().fg(theme::ERROR), 3),
-                theme::DIFF_REMOVED_FOREGROUND_TINT,
-                4,
-            )
-            .fg
-        );
-        assert_eq!(lines[2].spans[1].style.fg, Some(theme::SUCCESS));
+        assert_eq!(lines[1].spans[1].style.fg, Some(theme::DIFF_REMOVED_SIGN));
+        assert_eq!(lines[2].spans[1].style.fg, Some(theme::DIFF_ADDED_SIGN));
         for line in &lines[1..=2] {
             assert!(line.spans.len() > 4, "tokenized {path}: {:?}", line.spans);
             assert!(line.spans[2..].iter().any(|span| {
                 span.content.contains("def")
-                    && span.style.fg != Some(theme::SUCCESS)
-                    && span.style.fg != Some(theme::ERROR)
+                    && span.style.fg != Some(theme::DIFF_ADDED_SIGN)
+                    && span.style.fg != Some(theme::DIFF_REMOVED_SIGN)
             }));
         }
     }
@@ -218,7 +213,7 @@ fn elixir_in_file_headers_preserves_blank_lines_and_multiline_strings() {
         ]
     );
     for index in [3, 5] {
-        assert_eq!(lines[index].spans[0].style.fg, Some(theme::SUCCESS));
+        assert_eq!(lines[index].spans[0].style.fg, Some(theme::DIFF_ADDED_SIGN));
         assert_eq!(lines[index].spans[1].style.fg, Some(crate::palette::PEACH));
     }
 }
@@ -420,8 +415,8 @@ fn gutter_only_drops_bands_and_colors_numbers_as_signs() {
         assert_eq!(spans[1].content.as_ref(), sign);
         assert_eq!(spans[0].style, spans[1].style);
     }
-    assert_eq!(lines[7].spans[0].style.fg, Some(theme::SUCCESS));
+    assert_eq!(lines[7].spans[0].style.fg, Some(theme::DIFF_ADDED_SIGN));
     // Context keeps its faded, unhinted number.
-    assert_ne!(lines[5].spans[0].style.fg, Some(theme::SUCCESS));
+    assert_ne!(lines[5].spans[0].style.fg, Some(theme::DIFF_ADDED_SIGN));
     assert_eq!(text(&lines[5]), "1  same");
 }

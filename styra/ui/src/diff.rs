@@ -9,8 +9,10 @@
 //! a string or comment spanning lines keeps its colors; removed and added
 //! lines are interleaved in that block, which the grammars tolerate well.
 //!
-//! Code in a language the highlighter does not know keeps the plain
-//! rendering: an added line in plain text color, a removed one red.
+//! Code in a language the highlighter does not know is in plain text color.
+//!
+//! Bands, edited words and signs take their colors from Neovim's diff mode:
+//! see the `DIFF_` roles in [`crate::theme`].
 //!
 //! Each code line is numbered from its hunk header (`@@ -12,3 +12,4 @@`): a
 //! removal with the line it had in the old file, anything else with its line
@@ -20,7 +22,7 @@
 mod words;
 pub use words::highlight_words;
 
-use crate::event_list::{blended_style, faded_style};
+use crate::event_list::faded_style;
 use crate::language::from_path as language_of;
 use crate::markdown::syntax_highlighted_code_lines;
 use crate::theme;
@@ -321,16 +323,10 @@ fn flush(
         }
         None => {
             for (&(line, at), code) in hunk.iter().zip(code) {
-                // Added code keeps the plain text color; its green sign
-                // and band already mark it.
-                let color = match line.chars().next() {
-                    _ if whole => theme::TEXT,
-                    Some('-') => theme::ERROR,
-                    _ => theme::TEXT,
-                };
+                // Plain text color; a change's sign and band already mark it.
                 let mut spans: Vec<Span<'static>> = number(at).into_iter().collect();
                 spans.push(sign(line));
-                spans.push(Span::styled(code, Style::default().fg(color)));
+                spans.push(Span::styled(code, Style::default().fg(theme::TEXT)));
                 if is_change(line) {
                     changed.push(lines.len());
                 }
@@ -347,8 +343,7 @@ fn flush(
 }
 
 /// An added or removed row with its background hint. Context is left on
-/// whatever it is drawn over. Removed text is darkened and tinted red
-/// while retaining its syntax colors.
+/// whatever it is drawn over. The code keeps its syntax colors.
 ///
 /// The hint is on every span as well as on the row: the event list and the
 /// preview re-wrap rows span by span, which keeps the spans' styles but not
@@ -363,16 +358,7 @@ fn tinted(row: Line<'static>, line: &str) -> Line<'static> {
         .spans
         .into_iter()
         .map(|span| {
-            let style = if line.starts_with('-') {
-                blended_style(
-                    faded_style(span.style, 3),
-                    theme::DIFF_REMOVED_FOREGROUND_TINT,
-                    4,
-                )
-            } else {
-                span.style
-            }
-            .bg(background);
+            let style = span.style.bg(background);
             span.style(style)
         })
         .collect::<Vec<_>>();
@@ -420,13 +406,7 @@ pub fn fill_changed_rows(lines: &mut [Line<'static>], width: usize) {
                     .iter()
                     .rev()
                     .map(|span| span.style.bg)
-                    .find(|bg| {
-                        ![
-                            Some(theme::DIFF_WORD_ADDED_BACKGROUND),
-                            Some(theme::DIFF_WORD_REMOVED_BACKGROUND),
-                        ]
-                        .contains(bg)
-                    })
+                    .find(|bg| *bg != Some(theme::DIFF_WORD_BACKGROUND))
                     .flatten()
             })
             .filter(|bg| {
@@ -477,13 +457,13 @@ fn sign(line: &str) -> Span<'static> {
         Some('+') => Span::styled(
             "+",
             Style::default()
-                .fg(theme::SUCCESS)
+                .fg(theme::DIFF_ADDED_SIGN)
                 .add_modifier(Modifier::BOLD),
         ),
         Some('-') => Span::styled(
             "-",
             Style::default()
-                .fg(theme::ERROR)
+                .fg(theme::DIFF_REMOVED_SIGN)
                 .add_modifier(Modifier::BOLD),
         ),
         _ => Span::raw(" "),

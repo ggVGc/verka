@@ -2631,8 +2631,8 @@ fn whole_file_preview_colors_numbers_and_preserves_cursor_and_code() {
     });
     assert_eq!(buffer[(6, 1)].fg, theme::MUTED_TEXT);
     assert_eq!(buffer[(6, 2)].fg, theme::DIFF_MODIFIED_LINE_NUMBER);
-    assert_eq!(buffer[(6, 3)].fg, theme::SUCCESS);
-    assert_eq!(buffer[(6, 5)].fg, theme::ERROR);
+    assert_eq!(buffer[(6, 3)].fg, theme::DIFF_ADDED_SIGN);
+    assert_eq!(buffer[(6, 5)].fg, theme::DIFF_REMOVED_SIGN);
     let main_diff = styra_ui::diff::diff_block_lines(patch, Some("file.txt"), false);
     for (sign, row) in [("+", 3), ("-", 5)] {
         let sign_style = main_diff
@@ -2677,6 +2677,37 @@ fn gutter_only_leaves_changed_rows_unbanded_in_both_layouts() {
             .map(|at| &buffer.content()[at - 2])
             .unwrap();
         assert_eq!(added_number.symbol(), "2");
-        assert_eq!(added_number.fg, theme::SUCCESS);
+        assert_eq!(added_number.fg, theme::DIFF_ADDED_SIGN);
+    }
+}
+
+#[test]
+fn unchanged_line_numbers_are_as_dim_with_line_highlights_as_without() {
+    for side_by_side in [false, true] {
+        let number_colors = |gutter_only| -> Vec<_> {
+            let buffer = draw_frame(100, 12, |frame| {
+                let mut view = CheckoutDiffView::unread(Block::bordered());
+                view.diff = Ok(DIFF);
+                view.side_by_side = side_by_side;
+                view.gutter_only = gutter_only;
+                render(frame, &view, frame.area());
+            });
+            // `1  fn a() {}`, once on each side it is drawn on.
+            buffer
+                .content()
+                .windows(6)
+                .filter(|cells| {
+                    cells
+                        .iter()
+                        .map(|cell| cell.symbol())
+                        .eq("1  fn ".split("").filter(|s| !s.is_empty()))
+                })
+                .map(|cells| cells[0].fg)
+                .collect()
+        };
+        let highlighted = number_colors(false);
+        assert_eq!(highlighted.len(), if side_by_side { 2 } else { 1 });
+        assert!(highlighted.iter().all(|&fg| fg != theme::INACTIVE));
+        assert_eq!(highlighted, number_colors(true));
     }
 }

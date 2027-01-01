@@ -42,30 +42,19 @@ fn pairs_past_insertions_and_keeps_line_bands() {
     assert!(lines[2]
         .spans
         .iter()
-        .all(|s| s.style.bg != Some(theme::DIFF_WORD_ADDED_BACKGROUND)));
+        .all(|s| s.style.bg != Some(theme::DIFF_WORD_BACKGROUND)));
     assert!(lines[3]
         .spans
         .iter()
-        .any(|s| s.content == "6" && s.style.bg == Some(theme::DIFF_WORD_ADDED_BACKGROUND)));
+        .any(|s| s.content == "6" && s.style.bg == Some(theme::DIFF_WORD_BACKGROUND)));
     for index in [1, 3] {
         let word = lines[index]
             .spans
             .iter()
-            .find(|s| {
-                [
-                    Some(theme::DIFF_WORD_ADDED_BACKGROUND),
-                    Some(theme::DIFF_WORD_REMOVED_BACKGROUND),
-                ]
-                .contains(&s.style.bg)
-            })
+            .find(|s| s.style.bg == Some(theme::DIFF_WORD_BACKGROUND))
             .unwrap();
         let original_style = original[index].spans.last().unwrap().style;
-        if word.style.bg == Some(theme::DIFF_WORD_REMOVED_BACKGROUND) {
-            let lifted = blended_style(original_style, theme::DIFF_WORD_REMOVED_FOREGROUND_LIFT, 4);
-            assert_eq!(word.style.fg, lifted.fg);
-        } else {
-            assert_eq!(word.style.fg, original_style.fg);
-        }
+        assert_eq!(word.style.fg, Some(theme::DIFF_WORD_FOREGROUND));
         assert_eq!(word.style.add_modifier, original_style.add_modifier);
         assert_eq!(word.style.sub_modifier, original_style.sub_modifier);
     }
@@ -86,9 +75,9 @@ fn whitespace_tabs_and_hunk_boundaries() {
     assert!(lines[4]
         .spans
         .iter()
-        .all(|s| s.style.bg != Some(theme::DIFF_WORD_REMOVED_BACKGROUND)));
+        .all(|s| s.style.bg != Some(theme::DIFF_WORD_BACKGROUND)));
     assert!(lines[6]
         .spans
         .iter()
-        .all(|s| s.style.bg != Some(theme::DIFF_WORD_ADDED_BACKGROUND)));
+        .all(|s| s.style.bg != Some(theme::DIFF_WORD_BACKGROUND)));
 }

@@ -1476,10 +1476,7 @@ fn highlight_turn(
         }
         for x in rect.x..rect.right() {
             if let Some(cell) = frame.buffer_mut().cell_mut((x, rect.y)) {
-                if cell.bg != theme::DIFF_WORD_ADDED_BACKGROUND
-                    && cell.bg != theme::DIFF_WORD_REMOVED_BACKGROUND
-                    && cell.bg != theme::ACCENT
-                {
+                if cell.bg != theme::DIFF_WORD_BACKGROUND && cell.bg != theme::ACCENT {
                     cell.set_bg(theme::DIFF_TURN_BACKGROUND);
                 }
                 cell.modifier.insert(Modifier::BOLD);
@@ -1601,11 +1598,15 @@ fn render_split(
         };
         let code = if numbered(&cell) {
             // The unified highlighter emits its line-number gutter as the first
-            // span; with only the gutters highlighted, its color marks the change.
+            // span. Its color fades an unchanged line's number with its code
+            // and, with only the gutters highlighted, marks a change.
+            let changed = source_lines
+                .get(cell.index)
+                .is_some_and(|line| line.starts_with(['+', '-']));
             let mut number_style = Style::default().fg(theme::INACTIVE);
             if !line.spans.is_empty() {
                 let span = line.spans.remove(0);
-                if gutter_only {
+                if gutter_only || !changed {
                     number_style = span.style;
                 }
             }
@@ -1668,16 +1669,25 @@ fn render_split(
             }
             // The working tree goes on the left and the base on the right.
             SplitRow::Pair(old, new) => {
-                draw_cell(frame, new, Rect::new(area.x, y, left_width, 1));
+                let left = Rect::new(area.x, y, left_width, 1);
+                let right = Rect::new(area.x + left_width + 1, y, area.width - left_width - 1, 1);
+                draw_cell(frame, new, left);
                 frame.render_widget(
                     Paragraph::new(muted("│")),
                     Rect::new(area.x + left_width, y, 1, 1),
                 );
-                draw_cell(
-                    frame,
-                    old,
-                    Rect::new(area.x + left_width + 1, y, area.width - left_width - 1, 1),
-                );
+                draw_cell(frame, old, right);
+                // Tint the side without this line. A missing newline's note is
+                // no line of either side.
+                let missing = match (old, new) {
+                    (Some(line), None) => Some((line, left)),
+                    (None, Some(line)) => Some((line, right)),
+                    _ => None,
+                };
+                if let Some((_, side)) = missing.filter(|(line, _)| line.number.is_some()) {
+                    let tint = Style::default().bg(theme::DIFF_MISSING_BACKGROUND);
+                    frame.render_widget(Block::default().style(tint), side);
+                }
             }
         }
     }

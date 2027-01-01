@@ -22,14 +22,14 @@ pub fn highlight_words(text: &str, rendered: &mut [Line<'static>]) {
         accents
     });
     let source: Vec<_> = text.lines().collect();
-    for (index, changed, background) in accents {
+    for (index, changed) in accents {
         if let Some(line) = rendered.get_mut(index) {
-            overlay(line, &source[index][1..], &changed, background);
+            overlay(line, &source[index][1..], &changed);
         }
     }
 }
 
-type Accent = (usize, Vec<bool>, Color);
+type Accent = (usize, Vec<bool>);
 
 fn word_changes(text: &str) -> Vec<Accent> {
     let mut accents = Vec::new();
@@ -60,12 +60,8 @@ fn word_changes(text: &str) -> Vec<Accent> {
             while i < old.len() && j < new.len() {
                 if let Some(m) = &matches[i][j] {
                     if scores[i][j] == m.score + scores[i + 1][j + 1] {
-                        for (index, changed, background) in [
-                            (old[i], &m.old, theme::DIFF_WORD_REMOVED_BACKGROUND),
-                            (new[j], &m.new, theme::DIFF_WORD_ADDED_BACKGROUND),
-                        ] {
-                            accents.push((index, changed.clone(), background));
-                        }
+                        accents.push((old[i], m.old.clone()));
+                        accents.push((new[j], m.new.clone()));
                         i += 1;
                         j += 1;
                         continue;
@@ -228,7 +224,7 @@ fn changes(a: &str, b: &str, budget: &mut usize) -> Option<Changes> {
     })
 }
 
-fn overlay(line: &mut Line<'static>, source: &str, changed: &[bool], background: Color) {
+fn overlay(line: &mut Line<'static>, source: &str, changed: &[bool]) {
     // A rendered code line has an optional number span, then the sign span.
     let sign = usize::from(has_line_number(line));
     let mut mask = Vec::new();
@@ -241,14 +237,10 @@ fn overlay(line: &mut Line<'static>, source: &str, changed: &[bool], background:
             mask.push((changed, if c == ' ' { '·' } else { c }));
         }
     }
-    // Removed text is faded and tinted red, which sinks into the red fill;
-    // lift the edited words partway back so they stay legible.
     let emphasis = |style: Style| {
-        if background == theme::DIFF_WORD_REMOVED_BACKGROUND {
-            blended_style(style, theme::DIFF_WORD_REMOVED_FOREGROUND_LIFT, 4).bg(background)
-        } else {
-            style.bg(background)
-        }
+        style
+            .fg(theme::DIFF_WORD_FOREGROUND)
+            .bg(theme::DIFF_WORD_BACKGROUND)
     };
     let mut offset = 0;
     let mut spans = Vec::new();

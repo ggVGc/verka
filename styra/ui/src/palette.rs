@@ -82,13 +82,21 @@ pub const DARK_MAUVE_TINT: Color = Color::Rgb(32, 24, 35);
 pub const DARK_CYAN_TINT: Color = Color::Rgb(22, 42, 46);
 /// [`PEACH`] a little way up from [`NEAR_BLACK`].
 pub const DARK_PEACH_TINT: Color = Color::Rgb(48, 38, 26);
-/// A green a tenth of the way up from [`NEAR_BLACK`]: only just green.
-pub const FAINT_GREEN: Color = Color::Rgb(22, 38, 26);
-/// A red a tenth of the way up from [`NEAR_BLACK`]: only just red.
-pub const FAINT_RED: Color = Color::Rgb(42, 22, 24);
-/// Muted green that lifts edited words above the faint addition band.
-pub const EMPHASIS_GREEN: Color = Color::Rgb(48, 86, 59);
-/// Muted red that lifts edited words above the faint removal band.
+/// The Neovim config's `DiffAdd` background: a dark, grayish teal.
+pub const DARK_TEAL: Color = Color::Rgb(29, 43, 43);
+/// The Neovim config's `DiffChange` background: a deep brick red.
+pub const DARK_BRICK: Color = Color::Rgb(49, 12, 8);
+/// The Neovim config's `DiffText` background: a deep petrol blue.
+pub const PETROL: Color = Color::Rgb(4, 60, 79);
+/// The Neovim config's `DiffText` text: a soft mint.
+pub const MINT: Color = Color::Rgb(155, 222, 185);
+/// The Neovim config's `GitGutterAdd`.
+pub const SIGN_GREEN: Color = Color::Rgb(115, 215, 85);
+/// The Neovim config's `GitGutterDelete`.
+pub const SIGN_RED: Color = Color::Rgb(255, 85, 85);
+/// The Neovim config's `GitGutterChange`.
+pub const SIGN_YELLOW: Color = Color::Rgb(249, 245, 7);
+/// A muted red that stands out behind a selected row.
 pub const EMPHASIS_RED: Color = Color::Rgb(104, 56, 62);
 /// Between [`NEAR_BLACK`] and [`DARK_GRAY`], closer to the former.
 pub const FAINT_GRAY: Color = Color::Rgb(28, 28, 28);

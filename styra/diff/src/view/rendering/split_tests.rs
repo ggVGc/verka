@@ -137,6 +137,36 @@ fn split_paints_each_side_and_leaves_missing_cells_neutral() {
 }
 
 #[test]
+fn a_line_missing_from_one_side_is_tinted_there() {
+    // Row 1 pairs two lines; row 2 holds one added, row 5 one removed.
+    let patch = "@@ -10,2 +20,3 @@\n-old\n+new\n+extra\n keep\n@@ -30,2 +41 @@\n-gone\n keep\n";
+    for pan in [0, 5] {
+        let buffer = split_buffer(patch, 101, 7, pan);
+        let tinted = |y: u16| -> Vec<u16> {
+            (0..101)
+                .filter(|&x| buffer[(x, y)].bg == theme::DIFF_MISSING_BACKGROUND)
+                .collect()
+        };
+        // The whole side, as the bands of changed lines cover theirs.
+        assert_eq!(tinted(2), (51..101).collect::<Vec<_>>());
+        assert_eq!(tinted(5), (0..50).collect::<Vec<_>>());
+        for y in [0, 1, 3, 4, 6] {
+            assert!(tinted(y).is_empty(), "row {y}");
+        }
+    }
+}
+
+#[test]
+fn a_missing_newline_note_leaves_the_other_side_untinted() {
+    let patch = "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n";
+    let buffer = split_buffer(patch, 101, 4, 0);
+    assert!(buffer
+        .content
+        .iter()
+        .all(|cell| cell.bg != theme::DIFF_MISSING_BACKGROUND));
+}
+
+#[test]
 fn horizontal_scroll_keeps_gutters_and_divider_fixed() {
     let patch = format!(
         "@@ -123 +456 @@\n-{}tail\n+{}tail\n",
@@ -188,15 +218,19 @@ fn words_work_in_both_layouts_with_tint_and_removals_hidden() {
                     };
                     render(frame, &view, frame.area());
                 });
-                let cells: Vec<_> = buffer
+                let changed: String = buffer
                     .content
                     .iter()
-                    .filter(|cell| cell.bg == theme::DIFF_WORD_ADDED_BACKGROUND)
+                    .filter(|cell| cell.bg == theme::DIFF_WORD_BACKGROUND)
+                    .map(|cell| cell.symbol())
                     .collect();
-                assert_eq!(cells.len(), usize::from(words));
-                if words {
-                    assert_eq!(cells[0].symbol(), "6");
-                }
+                // Side by side, the new version is on the left.
+                let expected = match (words, split) {
+                    (false, _) => "",
+                    (true, false) => "36",
+                    (true, true) => "63",
+                };
+                assert_eq!(changed, expected);
             }
         }
     }
@@ -211,14 +245,13 @@ fn words_work_in_both_layouts_with_tint_and_removals_hidden() {
         false,
         None,
     );
-    assert!(lines
+    let changed: String = lines
         .iter()
         .flat_map(|l| &l.spans)
-        .any(|s| s.content == "6" && s.style.bg == Some(theme::DIFF_WORD_ADDED_BACKGROUND)));
-    assert!(lines
-        .iter()
-        .flat_map(|l| &l.spans)
-        .all(|s| s.style.bg != Some(theme::DIFF_WORD_REMOVED_BACKGROUND)));
+        .filter(|s| s.style.bg == Some(theme::DIFF_WORD_BACKGROUND))
+        .map(|s| s.content.as_ref())
+        .collect();
+    assert_eq!(changed, "6");
 }
 
 #[test]
@@ -226,13 +259,13 @@ fn panning_keeps_word_highlights_and_gutters_in_place() {
     let padding = "a".repeat(45);
     let patch = format!("@@ -12 +12 @@\n-let {padding} = 30;\n+let {padding} = 60;\n");
     let buffer = split_buffer(&patch, 81, 3, 30);
-    let changed: Vec<_> = buffer
+    let changed: String = buffer
         .content
         .iter()
-        .filter(|c| c.bg == theme::DIFF_WORD_ADDED_BACKGROUND)
+        .filter(|c| c.bg == theme::DIFF_WORD_BACKGROUND)
+        .map(|c| c.symbol())
         .collect();
-    assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0].symbol(), "6");
+    assert_eq!(changed, "63");
     assert_eq!(buffer[(0, 1)].symbol(), "1");
     assert_eq!(buffer[(1, 1)].symbol(), "2");
     assert_eq!(buffer[(41, 1)].symbol(), "1");

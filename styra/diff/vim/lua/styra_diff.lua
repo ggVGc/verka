@@ -6,9 +6,8 @@
 -- interleaved, in the language its file's path names. Then each row's colors
 -- are changed by its kind:
 --
---   added    syntax colors as they are
---   removed  faded 3 tenths toward NEAR_BLACK, then 4 toward RED_FG
---   context  faded 4 tenths toward NEAR_BLACK
+--   added, removed  syntax colors as they are
+--   context         faded 4 tenths toward NEAR_BLACK
 --
 -- styra-diff highlights with TextMate grammars; this uses tree-sitter, whose
 -- capture groups the colorscheme maps to the same colors. Code in a language
@@ -24,9 +23,8 @@ local M = {}
 -- and the colorscheme's bands are signs in that group.
 local ns = vim.api.nvim_create_namespace('styra_diff_tint')
 
--- palette::NEAR_BLACK and palette::RED_FG.
+-- palette::NEAR_BLACK.
 local NEAR_BLACK = { 18, 18, 18 }
-local RED_FG = { 255, 140, 140 }
 
 local function rgb(color)
   return { math.floor(color / 65536), math.floor(color / 256) % 256, color % 256 }
@@ -43,10 +41,8 @@ local function blend(c, to, tenths)
 end
 
 local function tint(c, kind)
-  if kind == '+' then
+  if kind == '+' or kind == '-' then
     return c
-  elseif kind == '-' then
-    return blend(blend(c, NEAR_BLACK, 3), RED_FG, 4)
   end
   return blend(c, NEAR_BLACK, 4)
 end
@@ -357,8 +353,8 @@ local function paint_window(win, oldest)
         priority = 1,
       })
     end
-    -- Added rows keep the colors they have.
-    if kind ~= '+' then
+    -- Changed rows keep the colors they have.
+    if kind == ' ' then
       paint_row(buf, state.ns, row, 0, lines[i], colors[i], kind, default)
     end
   end

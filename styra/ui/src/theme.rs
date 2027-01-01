@@ -177,28 +177,32 @@ pub const USER_MESSAGE_BACKGROUND: Color = palette::DARK_GREEN_TINT;
 /// markers are drawn in [`BRANCH_TO`] and [`BRANCH_FROM`] instead.
 pub const CONVERSATION_CHANGE: Color = palette::MAUVE;
 pub const CONVERSATION_CHANGE_BACKGROUND: Color = palette::DARK_MAUVE_TINT;
-/// Behind a diff's added and removed lines: a hint of [`SUCCESS`] and
-/// [`ERROR`], faint enough that the code's own colors still read over it.
 /// Surviving edits from the selected turn in the full diff.
 pub const DIFF_TURN_BACKGROUND: Color = Color::Rgb(62, 58, 30);
-/// Replacement line numbers in the whole-file preview.
-pub const DIFF_MODIFIED_LINE_NUMBER: Color = palette::ORANGE;
-pub const DIFF_ADDED_BACKGROUND: Color = palette::FAINT_GREEN;
-/// Muted word fills provide contrast while preserving syntax colors.
-pub const DIFF_WORD_ADDED_BACKGROUND: Color = palette::EMPHASIS_GREEN;
-pub const DIFF_WORD_REMOVED_BACKGROUND: Color = palette::EMPHASIS_RED;
-pub const DIFF_REMOVED_BACKGROUND: Color = palette::FAINT_RED;
+/// Behind a diff's added and removed lines, as Neovim's diff mode draws them:
+/// `DiffAdd` and `DiffChange`. Dark enough that the code's own colors, which
+/// both keep, still read over them.
+pub const DIFF_ADDED_BACKGROUND: Color = palette::DARK_TEAL;
+pub const DIFF_REMOVED_BACKGROUND: Color = palette::DARK_BRICK;
+/// Edited words, on added and removed lines alike: `DiffText`, which replaces
+/// the words' syntax colors.
+pub const DIFF_WORD_BACKGROUND: Color = palette::PETROL;
+pub const DIFF_WORD_FOREGROUND: Color = palette::MINT;
+/// Behind one side of a side-by-side diff where only the other has a line:
+/// a neutral gray, so it reads as neither an addition nor a removal.
+pub const DIFF_MISSING_BACKGROUND: Color = palette::FAINT_GRAY;
+/// The `+` and `-` of changed lines, and the line numbers that stand in for
+/// them: `GitGutterAdd` and `GitGutterDelete`.
+pub const DIFF_ADDED_SIGN: Color = palette::SIGN_GREEN;
+pub const DIFF_REMOVED_SIGN: Color = palette::SIGN_RED;
+/// Replacement line numbers in the whole-file preview: `GitGutterChange`.
+pub const DIFF_MODIFIED_LINE_NUMBER: Color = palette::SIGN_YELLOW;
 /// Stronger, soft fills for the diff overview's contiguous edit sections.
 pub const DIFF_MAP_ADDED: Color = palette::GREEN_TINT_BRIGHT;
 pub const DIFF_MAP_REMOVED: Color = palette::RED_TINT_BRIGHT;
 /// Subdued additions and removals in the file list's count columns.
 pub const DIFF_COUNT_ADDED: Color = palette::DEEP_GREEN;
 pub const DIFF_COUNT_REMOVED: Color = palette::MUTED_ROSE;
-/// Red mixed into removed lines' syntax colors.
-pub const DIFF_REMOVED_FOREGROUND_TINT: Color = palette::RED_FG;
-/// What edited words on a removed line are lifted toward, so their faded,
-/// red-tinted text still reads over [`DIFF_WORD_REMOVED_BACKGROUND`].
-pub const DIFF_WORD_REMOVED_FOREGROUND_LIFT: Color = palette::WHITE;
 /// The dashed cut between a diff's hunks: a cool hue the warm syntax colors
 /// never use, so the gap reads apart from the code around it.
 pub const DIFF_HUNK_CUT: Color = palette::SOFT_CYAN;

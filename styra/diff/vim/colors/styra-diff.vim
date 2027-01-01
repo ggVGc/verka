@@ -4,33 +4,25 @@
 "
 " Every value comes from styra-ui: `palette.rs` names the colors, `theme.rs`
 " assigns them roles, and `diff.rs` styles a diff's rows with those roles,
-" fading some and tinting others. The faded and tinted colors here are the
-" results of `faded_style` and `blended_style` from `event_list.rs`, computed
-" the same way:
+" fading some. The faded colors here are the results of `faded_style` from
+" `event_list.rs`, computed the same way:
 "
 "   metadata, context  TEXT faded 4 tenths toward NEAR_BLACK     #A0A0A0
 "   hunk header        ACCENT faded 4 tenths                     #888858
-"   removed code       TEXT faded 3, then 4 toward RED_FG        #D3A5A5
 "
 " The colors are exact with 'termguicolors'. The xterm-256 fallbacks are the
 " nearest entries. The two row bands have no near equivalent there, so they
 " use a dark green and a dark red instead.
 "
-" styra-diff draws the sign of a change and the code of a file without a
-" grammar in the terminal's own green and red. Those have no RGB value, so
-" with 'termguicolors' they come from g:styra_diff_green and g:styra_diff_red
-" (xterm's defaults unless set). Without it they are exact.
-"
 " styra-diff highlights the code in a diff in its file's language, and
-" tints each row's colors by its kind. Neovim does the same, with tree-sitter,
-" in lua/styra_diff.lua. Code in a language with no parser installed, and
-" every diff in Vim, whose diff syntax cannot tell languages apart, keep
-" plain colors instead: those styra-diff gives a file it has no grammar for,
-" or with g:styra_diff_highlighted set to 1, those it gives plain text in a
-" file it does highlight.
+" fades unchanged rows. Neovim does the same, with tree-sitter, in
+" lua/styra_diff.lua. Code in a language with no parser installed, and every
+" diff in Vim, whose diff syntax cannot tell languages apart, is plain text
+" instead, as styra-diff draws a file it has no grammar for.
 "
 " Where Vim cannot follow styra-diff:
-"   - styra-diff dims removed lines' red; Vim has no dim attribute.
+"   - The edited words styra-diff picks out within a changed line are not
+"     marked here.
 "   - The line numbers and the `│` gutter styra-diff draws are not in the
 "     file, so they are not here.
 "
@@ -47,10 +39,6 @@ set background=dark
 let g:colors_name = 'styra-diff'
 let s:cpo = &cpo
 set cpo&vim
-
-let s:green = get(g:, 'styra_diff_green', '#00CD00')
-let s:red = get(g:, 'styra_diff_red', '#CD0000')
-let s:highlighted = get(g:, 'styra_diff_highlighted', 0)
 
 " Ordinary text: theme::TEXT on the terminal's own background.
 hi Normal       guifg=#FFFFFF guibg=NONE ctermfg=231 ctermbg=NONE
@@ -120,23 +108,21 @@ hi diffSubname  guifg=#888858 ctermfg=101
 " Everything else that is not a change: theme::TEXT, faded.
 hi styraDiffText guifg=#A0A0A0 ctermfg=247
 
-" The sign of a change: the terminal's green or red, bold.
-exe 'hi styraDiffAddedSign   gui=bold cterm=bold ctermfg=2 guifg=' . s:green
-exe 'hi styraDiffRemovedSign gui=bold cterm=bold ctermfg=1 guifg=' . s:red
-if s:highlighted
-  hi diffAdded   guifg=#FFFFFF ctermfg=231
-  hi diffRemoved guifg=#D3A5A5 ctermfg=181
-else
-  exe 'hi diffAdded   ctermfg=2 guifg=' . s:green
-  exe 'hi diffRemoved ctermfg=1 guifg=' . s:red
-endif
-hi! link Added   diffAdded
-hi! link Removed diffRemoved
+" The sign of a change: theme::DIFF_ADDED_SIGN or theme::DIFF_REMOVED_SIGN,
+" bold.
+hi styraDiffAddedSign   guifg=#73D755 ctermfg=77 gui=bold cterm=bold
+hi styraDiffRemovedSign guifg=#FF5555 ctermfg=203 gui=bold cterm=bold
+" The code of a change: theme::TEXT.
+hi diffAdded   guifg=#FFFFFF ctermfg=231
+hi diffRemoved guifg=#FFFFFF ctermfg=231
+" Outside a diff's text these name a kind of change, so take its sign's color.
+hi Added       guifg=#73D755 ctermfg=77
+hi Removed     guifg=#FF5555 ctermfg=203
 
 " theme::DIFF_ADDED_BACKGROUND and theme::DIFF_REMOVED_BACKGROUND, behind
 " each changed row out to the window's edge.
-hi styraDiffAddedLine   guibg=#16261A ctermbg=22
-hi styraDiffRemovedLine guibg=#2A1618 ctermbg=52
+hi styraDiffAddedLine   guibg=#1D2B2B ctermbg=22
+hi styraDiffRemovedLine guibg=#310C08 ctermbg=52
 
 " Side by side. styra-diff has no view of a changed line on both sides.
 " In Neovim, lua/styra_diff.lua draws each side as styra-diff draws one
@@ -151,8 +137,8 @@ if has('nvim')
   unlet s:group
   hi DiffDelete   guifg=#3A3A3A guibg=NONE ctermfg=237 ctermbg=NONE
 else
-  hi DiffAdd      guifg=NONE guibg=#16261A ctermfg=NONE ctermbg=22
-  hi DiffDelete   guifg=#D3A5A5 guibg=#2A1618 ctermfg=181 ctermbg=52
+  hi DiffAdd      guifg=NONE guibg=#1D2B2B ctermfg=NONE ctermbg=22
+  hi DiffDelete   guifg=#FFFFFF guibg=#310C08 ctermfg=231 ctermbg=52
   hi DiffChange   guifg=NONE guibg=#1C1C1C ctermfg=NONE ctermbg=234
   hi DiffText     guifg=NONE guibg=#303030 ctermfg=NONE ctermbg=236 gui=NONE cterm=NONE
 endif

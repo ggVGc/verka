@@ -179,18 +179,17 @@ pub fn render_content_with_changes(
                         } else {
                             theme::MUTED_TEXT
                         };
-                        // Match the main diff signs' terminal intensity too:
-                        // additions are bold, removals are bold and dimmed.
+                        // Additions and removals look like the main diff's signs.
                         let number_style = match changes.get(index).copied().flatten() {
-                            Some(LineChange::Added) => {
-                                style.fg(theme::SUCCESS).add_modifier(Modifier::BOLD)
-                            }
+                            Some(LineChange::Added) => style
+                                .fg(theme::DIFF_ADDED_SIGN)
+                                .add_modifier(Modifier::BOLD),
                             Some(LineChange::Modified) => {
                                 style.fg(theme::DIFF_MODIFIED_LINE_NUMBER)
                             }
                             Some(LineChange::Removed) => style
-                                .fg(theme::ERROR)
-                                .add_modifier(Modifier::BOLD | Modifier::DIM),
+                                .fg(theme::DIFF_REMOVED_SIGN)
+                                .add_modifier(Modifier::BOLD),
                             None => style.fg(marker_color),
                         };
                         let mut spans = vec![
