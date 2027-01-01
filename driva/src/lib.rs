@@ -358,8 +358,8 @@ pub fn validate_request(request: &ExecutionRequest) -> Result<ExecutionRequest> 
 
 /// Expand a leading `~` against the host home and resolve the result, so a
 /// mount source is stored as the path it actually names. Public so a caller
-/// building mounts of its own (Styra's operator-added mounts) resolves them
-/// exactly the way a configured mount is resolved.
+/// building mounts of its own resolves them exactly the way a configured mount
+/// is resolved.
 pub fn canonicalize_mount(path: &Path) -> Result<PathBuf> {
     let expanded = expand_home(path, "mount source")?;
     Ok(expanded.canonicalize()?)

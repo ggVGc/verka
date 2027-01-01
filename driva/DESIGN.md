@@ -240,8 +240,8 @@ worth its size:
   the host fails resolution, naming the capability. Probes catch what a path
   list cannot state.
 - **What is shown is what is bound.** `resolve_base` returns the entries the
-  adapter lays down, so a host that displays its sandboxes (Styra does) cannot
-  drift from what they hold.
+  adapter lays down, so a host that displays its sandboxes cannot drift from
+  what they hold.
 
 A template may `capability = [...]` to enable the static capabilities its
 command requires.

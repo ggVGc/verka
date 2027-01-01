@@ -1,6 +1,6 @@
 description = "Elixir/Mix"
 
-# Styra agents use a temporary HOME. Keep Mix's archives and Rebar, and Hex's
+# The sandbox may use a temporary HOME. Keep Mix's archives and Rebar, and Hex's
 # configuration and package cache, at the host paths mounted below.
 [environment]
 MIX_HOME = "~/.mix"
