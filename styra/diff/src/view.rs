@@ -73,6 +73,9 @@ pub struct CheckoutDiffView<'a> {
     /// Whether the file tree folds directories with no files of their own
     /// and a single subdirectory onto one row.
     pub compact_dirs: bool,
+    /// Whether files are listed flat, each row its whole path with the
+    /// directories faded from the file name, rather than as a tree.
+    pub flat_files: bool,
     /// Whether the per-file view lists its files in a strip under the patch,
     /// as in a side panel too narrow to give them a column of their own.
     pub files_below: bool,
@@ -190,6 +193,7 @@ impl Default for CheckoutDiffView<'_> {
             hide_removed: false,
             ultra_compact: false,
             compact_dirs: true,
+            flat_files: false,
             files_below: false,
             file_list_hidden: false,
             tint: Tint::Full,

@@ -1,7 +1,7 @@
 use super::*;
 use crate::files::{filtered_file_diffs, FileChange, FileDiff};
 use crate::keys::{Category, BINDINGS};
-use crate::layers::Layers;
+use crate::layers::{mix, rgb, Layers};
 use crate::report::{Described, ReportPage, ReportState};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -91,17 +91,7 @@ impl<'a> Directory<'a> {
                     // The selection marker takes the indent's last two
                     // columns, so even a file at the top has them.
                     let indent = "  ".repeat(depth.max(1));
-                    let mut line = Line::from(vec![
-                        Span::raw(indent),
-                        Span::raw(*name),
-                        change_marker(*change),
-                    ]);
-                    // Nothing to count for a file with no hunks, such as a
-                    // binary one or one only moved.
-                    if added + removed > 0 {
-                        line.spans.push(Span::raw(" "));
-                        line.spans.extend(line_counts(*added, *removed));
-                    }
+                    let line = file_row(indent, "", name, *change, (*added, *removed));
                     rows.push((Some(*index), line));
                 }
                 Node::Directory(name, directory) => {
@@ -129,6 +119,90 @@ impl<'a> Directory<'a> {
     }
 }
 
+/// The spans of a file's row in the list, by position. The counts, and the
+/// gap before them, are there only for a file with lines to count.
+const ROW_INDENT: usize = 0;
+const ROW_DIRS: usize = 1;
+const ROW_NAME: usize = 2;
+const ROW_GAP: usize = 4;
+const ROW_ADDED: usize = 5;
+const ROW_REMOVED: usize = 7;
+
+/// A file's row: its indent, the directories shown before its name (none in
+/// the tree, whose rows above give them), name, change marker, and counts.
+fn file_row<'a>(
+    indent: String,
+    dirs: &'a str,
+    name: &'a str,
+    change: FileChange,
+    (added, removed): (usize, usize),
+) -> Line<'a> {
+    let mut line = Line::from(vec![
+        Span::raw(indent),
+        Span::raw(dirs),
+        Span::raw(name),
+        change_marker(change),
+    ]);
+    // Nothing to count for a file with no hunks, such as a binary one or one
+    // only moved.
+    if added + removed > 0 {
+        line.spans.push(Span::raw(" "));
+        line.spans.extend(line_counts(added, removed));
+    }
+    line
+}
+
+/// The files with no directory rows, each named by its whole path, in the
+/// order the tree lists them.
+fn flat_file_rows<'a>(files: &[(usize, FileDiff<'a>)]) -> Vec<(Option<usize>, Line<'a>)> {
+    let mut rows = files
+        .iter()
+        .map(|(index, file)| {
+            let (dirs, name) = file
+                .path
+                .split_at(file.path.rfind('/').map_or(0, |slash| slash + 1));
+            let counts = line_changes(file.patch);
+            // The indent is the selection marker's room.
+            let indent = " ".repeat(Span::raw(SELECTION_MARKER).width());
+            let line = file_row(indent, dirs, name, file.change(), counts);
+            (Some(*index), line)
+        })
+        .collect::<Vec<_>>();
+    pad_file_counts(&mut rows);
+    rows
+}
+
+/// Tenths of the way a flat row's directories are faded toward the
+/// background.
+const DIRECTORY_FADE: u16 = 5;
+
+/// The color of the directories before a file name colored `name`: the same,
+/// faded, so the name stands out whether its row is selected, muted or
+/// neither.
+fn directory_color(name: Option<Color>) -> Color {
+    let (r, g, b) = mix(
+        rgb(name.unwrap_or(theme::TEXT)),
+        rgb(theme::INHERITED_FADE_TOWARD),
+        DIRECTORY_FADE,
+    );
+    Color::Rgb(r, g, b)
+}
+
+/// Cut a flat row's directories from the left, at a `/` where one is left, to
+/// fit the row in `width` columns: the name and nearest directories tell
+/// files apart better than the root does.
+fn shorten_directories(line: &mut Line<'_>, width: usize) {
+    let excess = line.width().saturating_sub(width);
+    let dirs = &mut line.spans[ROW_DIRS];
+    if excess == 0 || dirs.content.is_empty() {
+        return;
+    }
+    let room = dirs.width().saturating_sub(excess + 1);
+    let kept = styra_ui::text::suffix(&dirs.content, room);
+    let kept = &kept[kept.find('/').unwrap_or(0)..];
+    dirs.content = format!("…{kept}").into();
+}
+
 /// Expanded directory rows and file leaves. Only leaves have a file index,
 /// so keyboard navigation continues to select patches rather than folders.
 /// `compact` folds a chain of directories that hold no files of their own,
@@ -139,18 +213,23 @@ fn file_tree_rows<'a>(
 ) -> Vec<(Option<usize>, Line<'a>)> {
     let mut rows = Vec::new();
     Directory::of(files).rows(0, compact, &mut rows);
-    // Reserve the same digit widths for every file's two count columns.
-    for column in [4, 6] {
+    pad_file_counts(&mut rows);
+    rows
+}
+
+/// Reserve the same digit widths for every file's two count columns.
+fn pad_file_counts(rows: &mut [(Option<usize>, Line<'_>)]) {
+    for column in [ROW_ADDED, ROW_REMOVED] {
         let width = rows
             .iter()
             .filter_map(|(index, line)| index.and(line.spans.get(column)))
             .map(Span::width)
             .max()
             .unwrap_or(0);
-        for (index, line) in &mut rows {
+        for (index, line) in rows.iter_mut() {
             if let Some(span) = index.and(line.spans.get_mut(column)) {
                 span.content = format!("{:>width$}", span.content).into();
-                span.style = span.style.fg(if column == 4 {
+                span.style = span.style.fg(if column == ROW_ADDED {
                     theme::DIFF_COUNT_ADDED
                 } else {
                     theme::DIFF_COUNT_REMOVED
@@ -158,19 +237,21 @@ fn file_tree_rows<'a>(
             }
         }
     }
-    rows
 }
 
 /// Keep counts at the right edge, leaving long names the remaining columns.
 fn align_file_counts(rows: &mut [(Option<usize>, Line<'_>)], width: u16) {
     let width = usize::from(width.saturating_sub(FILE_TREE_PADDING));
     for (index, line) in rows {
-        if index.is_none() || line.spans.len() < 7 {
+        if index.is_none() {
             continue;
         }
-        // The first three spans are indent, name and change marker, followed
-        // by a gap and the two counts. Any prompt marker stays with the name.
-        let counts: Vec<_> = line.spans.drain(3..7).skip(1).collect();
+        shorten_directories(line, width);
+        if line.spans.len() <= ROW_REMOVED {
+            continue;
+        }
+        // Any prompt marker, after the counts, stays with the name.
+        let counts: Vec<_> = line.spans.drain(ROW_GAP..=ROW_REMOVED).skip(1).collect();
         let count_width: usize = counts.iter().map(Span::width).sum();
         let name_width = width.saturating_sub(count_width + 1);
         let name = Line::from(
@@ -396,7 +477,11 @@ fn render_inside(
     let mut thumbnail_area = None;
     let mut file_list_offset = view.file_list_offset;
     let body = if view.per_file && !view.file_list_hidden {
-        let mut rows = file_tree_rows(&files, view.compact_dirs);
+        let mut rows = if view.flat_files {
+            flat_file_rows(&files)
+        } else {
+            file_tree_rows(&files, view.compact_dirs)
+        };
         for (index, line) in &mut rows {
             if index
                 .and_then(|index| files.iter().find(|(at, _)| *at == index))
@@ -593,7 +678,7 @@ fn render_inside(
                     .file_layers(file.patch)
                     .iter()
                     .any(|layer| file_touched.contains(layer));
-                if let Some(name) = line.spans.get_mut(1) {
+                if let Some(name) = line.spans.get_mut(ROW_NAME) {
                     name.style = if changed {
                         name.style.fg(theme::TEXT).add_modifier(Modifier::BOLD)
                     } else {
@@ -605,13 +690,18 @@ fn render_inside(
         // Lift the focused name and counts; the change marker keeps its color.
         if let Some(row) = selected {
             let spans = &mut rows[row].1.spans;
-            let indent = spans[0].width() - Line::from(SELECTION_MARKER).width();
-            spans[0] = Span::raw(format!("{}{SELECTION_MARKER}", " ".repeat(indent)));
-            spans[1].style = spans[1].style.fg(theme::SELECTED_FILE_NAME);
-            if spans.len() >= 7 {
-                spans[4].style = spans[4].style.fg(theme::SUCCESS);
-                spans[6].style = spans[6].style.fg(theme::ERROR);
+            let indent = spans[ROW_INDENT].width() - Line::from(SELECTION_MARKER).width();
+            spans[ROW_INDENT] = Span::raw(format!("{}{SELECTION_MARKER}", " ".repeat(indent)));
+            spans[ROW_NAME].style = spans[ROW_NAME].style.fg(theme::SELECTED_FILE_NAME);
+            if spans.len() > ROW_REMOVED {
+                spans[ROW_ADDED].style = spans[ROW_ADDED].style.fg(theme::SUCCESS);
+                spans[ROW_REMOVED].style = spans[ROW_REMOVED].style.fg(theme::ERROR);
             }
+        }
+        // Once every name has its color.
+        for (_, line) in rows.iter_mut().filter(|(index, _)| index.is_some()) {
+            let color = directory_color(line.spans[ROW_NAME].style.fg);
+            line.spans[ROW_DIRS].style = Style::default().fg(color);
         }
         align_file_counts(&mut rows, tree.width);
         let items = rows.into_iter().map(|(_, line)| ListItem::new(line));

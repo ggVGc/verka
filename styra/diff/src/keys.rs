@@ -76,6 +76,7 @@ impl Binding {
                 | Action::ToggleFilesBelow
                 | Action::ToggleFileList
                 | Action::ToggleCompactDirs
+                | Action::ToggleFlatFiles
                 | Action::ToggleThumbnail,
             ) => Category::Layout,
             Command::View(
@@ -246,6 +247,12 @@ pub const BINDINGS: &[Binding] = &[
         "C (per-file view)",
         "fold / unfold directories holding no files of their own",
         Command::View(Action::ToggleCompactDirs),
+    ),
+    bind(
+        &[KeyCode::Char('P')],
+        "P (per-file view)",
+        "list files as a tree / flat, each with its whole path",
+        Command::View(Action::ToggleFlatFiles),
     ),
     bind(
         &[KeyCode::Enter, KeyCode::Char('V')],

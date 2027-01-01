@@ -1603,7 +1603,10 @@ fn file_list_and_title_use_the_same_change_markers() {
     let rows = file_tree_rows(&files, true);
     assert_eq!(rows[0].0, Some(2));
     assert_eq!(rows[0].1.to_string(), "  c [R]");
-    assert_eq!(rows[0].1.spans[2].style.fg, Some(theme::DIRECTORY_NAME));
+    assert_eq!(
+        rows[0].1.spans[ROW_NAME + 1].style.fg,
+        Some(theme::DIRECTORY_NAME)
+    );
     for (_, file) in filtered_file_diffs(text, None) {
         let tree = file_tree_rows(
             &[(
@@ -1616,7 +1619,7 @@ fn file_list_and_title_use_the_same_change_markers() {
             true,
         );
         let title = file_info(&file);
-        assert_eq!(title.spans[1], tree[0].1.spans[2]);
+        assert_eq!(title.spans[1], tree[0].1.spans[ROW_NAME + 1]);
     }
 }
 
@@ -1861,6 +1864,69 @@ fn directories_without_files_fold_into_one_row() {
     for (index, line) in file_tree_rows(&files, true) {
         let directory = line.spans[0].style.fg == Some(theme::DIRECTORY_NAME);
         assert_eq!(directory, index.is_none(), "{line}");
+    }
+}
+
+/// Listed flat, each file has its whole path on one row, in the tree's
+/// order, with the directories faded from whatever color the name has.
+#[test]
+fn flat_files_show_their_paths_faded_from_their_names() {
+    let text = ["src/view/a.rs", "src/b.rs", "README.md"]
+        .iter()
+        .map(|path| format!("diff --git a/{path} b/{path}\n@@ -1 +1 @@\n-old\n+new\n"))
+        .collect::<String>();
+    let buffer = draw_frame(100, 20, |frame| {
+        let mut view = CheckoutDiffView::unread(Block::bordered());
+        view.diff = Ok(&text);
+        view.per_file = true;
+        view.flat_files = true;
+        view.selected_file = 1;
+        render(frame, &view, frame.area());
+    });
+    let rows = buffer_rows(&buffer);
+    let output = rows.join("\n");
+    assert!(!output.contains('▾'), "{output}");
+    let row = |text: &str| {
+        rows.iter()
+            .position(|row| row.starts_with(&format!("│{text}")))
+            .expect(&output) as u16
+    };
+    let readme = row("  README.md [M]");
+    let selected = row("› src/b.rs [M]");
+    let other = row("  src/view/a.rs [M]");
+    assert!(readme < selected.min(other), "{output}");
+    let fg = |x, y| buffer[(x, y)].fg;
+    assert_eq!(fg(7, selected), theme::SELECTED_FILE_NAME);
+    assert_eq!(
+        fg(3, selected),
+        directory_color(Some(theme::SELECTED_FILE_NAME))
+    );
+    assert_eq!(fg(3, other), directory_color(None));
+    assert_ne!(fg(12, other), fg(3, other));
+    assert_ne!(fg(3, selected), fg(3, other));
+}
+
+/// A path too long for the list loses its leading directories, never its
+/// file name, with or without counts after it.
+#[test]
+fn long_flat_paths_are_cut_from_the_left() {
+    let path = "styra/diff/src/view/rendering.rs";
+    for (hunk, counts) in [("@@ -1 +1 @@\n-old\n+new\n", " +1 -1"), ("", "")] {
+        let text = format!("diff --git a/{path} b/{path}\n{hunk}");
+        let files = filtered_file_diffs(&text, None);
+        let shown = |width| {
+            let mut rows = flat_file_rows(&files);
+            align_file_counts(&mut rows, width + FILE_TREE_PADDING);
+            rows[0].1.to_string()
+        };
+        let full = format!("  {path} [M]{counts}");
+        let full_width = full.len() as u16;
+        assert_eq!(shown(full_width), full);
+        let cut = shown(full_width - 8);
+        assert!(cut.starts_with("  …/src/view/rendering.rs [M]"), "{cut}");
+        assert!(cut.ends_with(counts), "{cut}");
+        let cut = shown(full_width - 18);
+        assert!(cut.starts_with("  …/rendering.rs [M]"), "{cut}");
     }
 }
 

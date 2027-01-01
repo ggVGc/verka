@@ -269,7 +269,7 @@ fn hsv(hue: f32, saturation: f32, value: f32) -> (u8, u8, u8) {
 
 /// `from` moved `tenths` tenths of the way toward `to`.
 #[cfg(feature = "renderer")]
-fn mix(from: (u8, u8, u8), to: (u8, u8, u8), tenths: u16) -> (u8, u8, u8) {
+pub(crate) fn mix(from: (u8, u8, u8), to: (u8, u8, u8), tenths: u16) -> (u8, u8, u8) {
     let channel =
         |from: u8, to: u8| ((u16::from(from) * (10 - tenths) + u16::from(to) * tenths) / 10) as u8;
     (
@@ -280,7 +280,7 @@ fn mix(from: (u8, u8, u8), to: (u8, u8, u8), tenths: u16) -> (u8, u8, u8) {
 }
 
 #[cfg(feature = "renderer")]
-fn rgb(colour: Color) -> (u8, u8, u8) {
+pub(crate) fn rgb(colour: Color) -> (u8, u8, u8) {
     match colour {
         Color::Rgb(r, g, b) => (r, g, b),
         _ => (0, 0, 0),

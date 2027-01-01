@@ -98,6 +98,9 @@ pub(crate) enum Action {
     /// Fold the file tree's directories that hold no files of their own and
     /// a single subdirectory onto one row, or give each its own again.
     ToggleCompactDirs,
+    /// List the files flat, each with its whole path on its own row, or as a
+    /// tree again. Per-file view only.
+    ToggleFlatFiles,
     /// Put a cursor on the line at the top of the patch shown, or take it
     /// away. While it is there, the moving keys move it rather than the view.
     ToggleLines,
@@ -165,6 +168,8 @@ pub struct CheckoutDiff {
     /// Whether unchanged context is left out, showing only the changed lines.
     pub ultra_compact: bool,
     pub compact_dirs: bool,
+    /// Whether files are listed flat, by whole path, rather than as a tree.
+    pub flat_files: bool,
     pub tint: Tint,
     pub word_highlights: bool,
     /// Whether changes are marked only by their signs and line numbers,
@@ -238,6 +243,7 @@ impl Default for CheckoutDiff {
             hide_removed: false,
             ultra_compact: false,
             compact_dirs: true,
+            flat_files: false,
             tint: Tint::default(),
             word_highlights: true,
             gutter_only: false,
@@ -654,6 +660,7 @@ impl CheckoutDiff {
             hide_removed: self.hide_removed,
             ultra_compact: self.ultra_compact,
             compact_dirs: self.compact_dirs,
+            flat_files: self.flat_files,
             tint: self.tint,
             word_highlights: self.word_highlights,
             gutter_only: self.gutter_only,
@@ -840,6 +847,7 @@ impl CheckoutDiff {
             }
             Action::CycleTint => self.tint = self.tint.next(),
             Action::ToggleCompactDirs => self.compact_dirs = !self.compact_dirs,
+            Action::ToggleFlatFiles if self.per_file => self.flat_files = !self.flat_files,
             Action::ToggleReport => self.report.hidden = !self.report.hidden,
             Action::Down if self.per_file => self.select_file(true, 1),
             Action::Up if self.per_file => self.select_file(false, 1),
@@ -860,6 +868,7 @@ impl CheckoutDiff {
             | Action::FindNext
             | Action::FindPrevious
             | Action::TogglePreview
+            | Action::ToggleFlatFiles
             | Action::FilesDown
             | Action::FilesUp => {}
         }

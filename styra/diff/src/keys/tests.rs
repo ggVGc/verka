@@ -69,6 +69,21 @@ fn file_list_visibility_toggles_without_changing_the_selected_file() {
     assert_eq!(diff.selected_file, 0);
 }
 
+#[test]
+fn flat_file_list_toggles_in_the_per_file_view_only() {
+    let mut diff = diff();
+    press(&mut diff, KeyCode::Char('P'));
+    assert!(!diff.flat_files);
+    press(&mut diff, KeyCode::Char('l'));
+    press(&mut diff, KeyCode::Char('j'));
+
+    press(&mut diff, KeyCode::Char('P'));
+    assert!(diff.flat_files);
+    assert_eq!(diff.selected_file, 1);
+    press(&mut diff, KeyCode::Char('P'));
+    assert!(!diff.flat_files);
+}
+
 /// The report page is modal like the legend: j/k pick a file on it,
 /// which it opens on, the other reading keys scroll it, a report can be
 /// asked for from it, and Enter opens the picked file's patch.
