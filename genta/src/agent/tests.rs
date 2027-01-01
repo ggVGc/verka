@@ -376,14 +376,11 @@ fn an_effort_ladder_belongs_to_the_model_not_the_agent() {
     assert!(!claude
         .efforts_for("claude-opus-4-6")
         .contains(&Effort::XHigh));
-    assert_eq!(
-        claude.efforts_for("claude-opus-4-5"),
-        claude.efforts_for("claude-opus-4-5-20251101")
-    );
 
     let codex = Provider::Codex;
     assert!(codex.efforts_for("gpt-5.6-sol").contains(&Effort::Max));
     assert!(!codex.efforts_for("gpt-5.5").contains(&Effort::Max));
+    // `gpt-5.4` is in the catalog only as an alias of `gpt-5.5`.
     assert!(!codex.efforts_for("gpt-5.4").contains(&Effort::Max));
 }
 
@@ -395,24 +392,6 @@ fn codex_does_not_offer_a_minimal_effort() {
     assert_eq!(Provider::Codex.cheapest_effort(), Effort::Low);
 }
 
-/// The two Claude models that predate the effort parameter are offered, but
-/// take no effort — and so are never the errand model.
-#[test]
-fn the_models_without_an_effort_parameter_say_so() {
-    for model in [
-        "claude-sonnet-4-5-20250929",
-        "claude-haiku-4-5-20251001",
-        "claude-haiku-4-5",
-    ] {
-        assert!(!Provider::Claude.supports_effort(model), "{model}");
-        assert_eq!(
-            Provider::Claude.default_effort_for(model),
-            Provider::Claude.default_effort(),
-            "{model} still has a placeholder to put in a selection"
-        );
-    }
-}
-
 /// A shorter ladder that still has the declared default keeps it: the
 /// default is only stepped down when the model lacks that rung.
 #[test]
@@ -422,7 +401,7 @@ fn a_declared_default_stands_on_a_shorter_ladder_that_has_it() {
         Provider::Codex.default_effort()
     );
     assert_eq!(
-        Provider::Claude.default_effort_for("claude-opus-4-5-20251101"),
+        Provider::Claude.default_effort_for("claude-opus-4-6"),
         Provider::Claude.default_effort()
     );
     assert_eq!(
@@ -446,5 +425,5 @@ fn an_unknown_model_falls_back_to_the_widest_ladder() {
     );
     assert!(Provider::Claude.could_run("claude-opus-9"));
     assert!(!Provider::Claude.could_run("gpt-6.1-sol"));
-    assert!(!Provider::Codex.could_run("claude-haiku-4-5"));
+    assert!(!Provider::Codex.could_run("claude-haiku-5-5"));
 }

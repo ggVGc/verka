@@ -58,13 +58,10 @@ const EFFORTS: &[Effort] = &[
 /// `high` and `max`, so these models have the two ends but not it.
 const EFFORTS_WITHOUT_XHIGH: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High, Effort::Max];
 
-/// The 4.5-generation ladder, from before `xhigh` and `max`.
-const EFFORTS_CLASSIC: &[Effort] = &[Effort::Low, Effort::Medium, Effort::High];
-
 static OPS: Ops = Ops;
 
 /// The catalog leads with the Fable tier, but that tier is priced above Opus,
-/// so an operator who named no model gets `claude-opus-5-5` instead — see
+/// so an operator who named no model gets `claude-opus-5-6` instead — see
 /// [`Provider::default_model`](super::Provider::default_model) for why the
 /// default is declared rather than read off the front of the catalog.
 ///

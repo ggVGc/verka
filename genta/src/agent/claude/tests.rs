@@ -7,7 +7,7 @@ fn claude_profile_speaks_stream_json_and_isolates_credentials() {
     let profile = builtin("claude", &SandboxLayout::default()).unwrap();
 
     assert_eq!(
-        profile.name, "claude:claude-opus-5-5/medium",
+        profile.name, "claude:claude-opus-5-6/medium",
         "a bare name still pins"
     );
     assert_eq!(profile.protocol, Protocol::ClaudeJsonl);

@@ -156,14 +156,19 @@ fn the_list_offers_every_agents_models_and_their_own_rungs() {
             );
         }
     }
-    // A model with a ladder gets one row per rung, and one with no ladder
-    // gets a single row that does not advertise a placeholder.
+    // A model gets one row per rung of its own ladder: this one has no
+    // `xhigh`, which its provider's widest ladder does.
     assert_eq!(
         labels
             .iter()
-            .filter(|label| label.contains("claude-haiku-4-5-20251001"))
+            .filter(|label| label.contains("claude-opus-4-6"))
             .collect::<Vec<_>>(),
-        vec!["claude:claude-haiku-4-5-20251001"]
+        vec![
+            "claude:claude-opus-4-6/low",
+            "claude:claude-opus-4-6/medium",
+            "claude:claude-opus-4-6/high",
+            "claude:claude-opus-4-6/max",
+        ]
     );
 }
 
@@ -172,7 +177,7 @@ fn the_picker_opens_on_the_selection_it_was_given() {
     for name in [
         "claude:claude-opus-5/max",
         "codex:gpt-5.6-sol/minimal",
-        "claude:claude-haiku-4-5-20251001",
+        "claude:claude-haiku-5-5/low",
     ] {
         let launcher = opened(name);
         assert_eq!(label(&launcher.selection()), name);
@@ -184,10 +189,10 @@ fn the_picker_opens_on_the_selection_it_was_given() {
 #[test]
 fn typing_narrows_the_list_to_the_triple_named() {
     let mut launcher = opened("claude");
-    typed(&mut launcher, "chk45");
+    typed(&mut launcher, "chk55");
     let selection = launcher.selection();
     assert_eq!(selection.provider, Provider::Claude);
-    assert_eq!(selection.model, "claude-haiku-4-5-20251001");
+    assert_eq!(selection.model, "claude-haiku-5-5");
 
     // Down to the rung: the effort is part of what is being typed at.
     let mut launcher = opened("claude");

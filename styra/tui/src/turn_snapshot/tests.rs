@@ -1,5 +1,3 @@
-use super::*;
-
 #[test]
 fn full_diff_highlights_request_the_selected_turns_snapshots() {
     let mut app = crate::presentation::test_support::app("s1");
