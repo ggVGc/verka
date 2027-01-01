@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 mod memory;
 
 /// The interaction's own override wins, then the merged launch policy, then
@@ -458,7 +459,7 @@ fn session_creation_snapshots_the_prepared_checkout_after_inherited_history() {
     let root = tempfile::tempdir().unwrap();
     let store = root.path().join("store");
     let host = root.path().join("workspace");
-    let checkout = root.path().join("checkout");
+    let checkout = root.path().join(names::checkout());
     std::fs::create_dir_all(&host).unwrap();
     std::fs::create_dir_all(&checkout).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
@@ -496,7 +497,7 @@ fn session_creation_snapshots_the_prepared_checkout_after_inherited_history() {
 #[test]
 fn initial_snapshot_is_recorded_once_and_keeps_its_dirty_baseline() {
     let root = tempfile::tempdir().unwrap();
-    let host = root.path().join("checkout");
+    let host = root.path().join(names::checkout());
     let session = root.path().join("session");
     let backend = Store::filesystem(&session);
     std::fs::create_dir_all(&host).unwrap();
@@ -891,7 +892,7 @@ fn polling_detects_branch_switches_without_an_idle_transition() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    run(directory.path(), &["init", "-b", "main"]);
+    run(directory.path(), &["init", "-b", names::base()]);
     run(
         directory.path(),
         &[
@@ -905,28 +906,31 @@ fn polling_detects_branch_switches_without_an_idle_transition() {
             "initial",
         ],
     );
-    let linked = directory.path().join("linked");
+    let linked = directory.path().join(names::linked());
     run(
         directory.path(),
         &[
             "worktree",
             "add",
             "-b",
-            "assigned",
+            names::current(),
             linked.to_str().unwrap(),
         ],
     );
 
-    for (path, original) in [(directory.path(), "main"), (linked.as_path(), "assigned")] {
+    for (path, original) in [
+        (directory.path(), names::base()),
+        (linked.as_path(), names::current()),
+    ] {
         let tree = WorkingTree::new(Arc::new(crate::git::SystemGit), path.to_owned());
-        run(path, &["checkout", "-B", "other"]);
+        run(path, &["checkout", "-B", names::other()]);
         assert_eq!(
             tree.checkout_state().unwrap().branch.as_deref(),
             Some(original),
             "polls within two seconds use the cache"
         );
-        for target in ["other", "--detach", original] {
-            if target != "other" {
+        for target in [names::other(), "--detach", original] {
+            if target != names::other() {
                 run(path, &["checkout", target]);
             }
             *tree.branch_checked.lock().unwrap() = Instant::now() - Duration::from_secs(3);
@@ -957,7 +961,7 @@ fn a_working_tree_records_the_branch_it_stopped_on() {
     tree.reread();
 
     let state = tree.checkout_state().expect("the workspace is a checkout");
-    assert_eq!(state.branch.as_deref(), Some("main"));
+    assert_eq!(state.branch.as_deref(), Some(names::base()));
     assert_eq!(state.worktree, repository.root);
     // A main checkout is its own repository, which is what makes the
     // linked-worktree question answerable without a second field.
@@ -973,16 +977,16 @@ fn a_linked_worktree_names_the_repository_it_branches_from() {
     let host = temp_path("working-tree-linked-host");
     std::fs::remove_dir_all(&host).ok();
     let git = Arc::new(crate::git::FakeGit::new());
-    let repository = git.init(&host.join("repository"));
-    let worktree = host.join("worktrees").join("styra-session");
-    git.create_worktree(&repository.root, "styra/session", &worktree)
+    let repository = git.init(&host.join(names::checkout()));
+    let worktree = host.join("worktrees").join(names::linked());
+    git.create_worktree(&repository.root, names::topic(), &worktree)
         .unwrap();
     let tree = WorkingTree::new(git.clone(), worktree.clone());
 
     tree.reread();
 
     let state = tree.checkout_state().expect("the worktree is a checkout");
-    assert_eq!(state.branch.as_deref(), Some("styra/session"));
+    assert_eq!(state.branch.as_deref(), Some(names::topic()));
     assert_eq!(state.worktree, worktree.canonicalize().unwrap());
     assert_eq!(state.repository, repository.root);
     assert!(state.linked());
@@ -1008,7 +1012,7 @@ fn a_checkout_that_goes_away_leaves_the_last_reading_standing() {
         tree.checkout_state()
             .and_then(|state| state.branch)
             .as_deref(),
-        Some("main")
+        Some(names::base())
     );
 }
 
@@ -1802,7 +1806,7 @@ fn a_reopened_session_stands_where_it_was_working() {
         _directory,
         ..
     } = stored_session("replayed-cwd");
-    let worktree = host.join(".worktrees/audio");
+    let worktree = host.join(".worktrees").join(names::linked());
     {
         let mut journal = state.store().open_journal(&session_path).unwrap();
         journal
@@ -1836,7 +1840,7 @@ fn a_reopened_session_stands_where_it_was_working() {
     assert!(matches!(
         updates.last().map(|update| &update.update),
         Some(InteractionUpdate::WorkingDirectoryChanged(directory))
-            if directory == &host.join(".worktrees/audio")
+            if directory == &host.join(".worktrees").join(names::linked())
     ));
 }
 
@@ -1855,11 +1859,11 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
         _directory,
         ..
     } = stored_session("moved-branch");
-    let worktree = host.join(".worktrees/audio");
+    let worktree = host.join(".worktrees").join(names::linked());
     server
         .inner
         .git
-        .create_worktree(&host, "styra/audio", &worktree)
+        .create_worktree(&host, names::topic(), &worktree)
         .unwrap();
     {
         let mut journal = server.store().open_journal(&session_path).unwrap();
@@ -1891,7 +1895,7 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
         tree.checkout_state()
             .and_then(|state| state.branch)
             .as_deref(),
-        Some("main"),
+        Some(names::base()),
         "the interaction begins in the directory it was launched in"
     );
     tree.moved_to(moved.clone());
@@ -1902,7 +1906,7 @@ fn the_branch_follows_the_agent_out_of_the_directory_it_launched_in() {
         moved.canonicalize().unwrap(),
         "the checkout reported is the one the agent is working in"
     );
-    assert_eq!(reported.branch.as_deref(), Some("styra/audio"));
+    assert_eq!(reported.branch.as_deref(), Some(names::topic()));
 
     // And a resume starts its working tree there rather than at the
     // Session's own checkout, which is what the replayed stream leaves the
@@ -1936,8 +1940,8 @@ fn entering_a_restored_row_still_says_which_checkout_it_works_in() {
     std::fs::create_dir_all(&host).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
-    let worktree = host.join(".worktrees/audio");
-    git.create_worktree(&host, "styra/audio", &worktree)
+    let worktree = host.join(".worktrees").join(names::linked());
+    git.create_worktree(&host, names::topic(), &worktree)
         .unwrap();
 
     let workspace = Store::filesystem(&store)
@@ -1983,7 +1987,7 @@ fn entering_a_restored_row_still_says_which_checkout_it_works_in() {
         .summary
         .checkout
         .expect("entering after a restart still says where the work is");
-    assert_eq!(checkout.branch.as_deref(), Some("styra/audio"));
+    assert_eq!(checkout.branch.as_deref(), Some(names::topic()));
     assert_eq!(checkout.worktree, worktree.canonicalize().unwrap());
 
     std::fs::remove_dir_all(store).ok();
@@ -2069,9 +2073,7 @@ fn a_session_records_the_checkout_it_was_given() {
         .workspace_worktrees(&workspace, true)
         .unwrap()
         .unwrap();
-    let made = worktrees
-        .checkout(&id, Some("teach-the-picker-to-filter"))
-        .unwrap();
+    let made = worktrees.checkout(&id, Some(names::topic())).unwrap();
     state
         .store()
         .store_session_checkout(&session_path, &made)
@@ -2084,12 +2086,9 @@ fn a_session_records_the_checkout_it_was_given() {
     assert_eq!(stored, Some(made.clone()));
     assert_eq!(
         made_path.file_name().unwrap(),
-        format!("teach-the-picker-to-filter-{id}").as_str()
+        format!("{}-{id}", names::topic()).as_str()
     );
-    assert_eq!(
-        made.branch,
-        format!("styra/teach-the-picker-to-filter-{id}")
-    );
+    assert_eq!(made.branch, format!("styra/{}-{id}", names::topic()));
     assert_eq!(
         state
             .session_checkout(&session_path, &workspace.id, &id)
@@ -2133,9 +2132,7 @@ fn a_new_session_can_plan_in_an_existing_sessions_checkout() {
         .workspace_worktrees(&workspace, true)
         .unwrap()
         .unwrap();
-    let checkout = worktrees
-        .checkout(&id, Some("shared-investigation"))
-        .unwrap();
+    let checkout = worktrees.checkout(&id, Some(names::topic())).unwrap();
     state
         .store()
         .store_session_checkout(&session_path, &checkout)
@@ -2176,7 +2173,7 @@ fn a_new_worktree_starts_at_the_source_sessions_current_branch() {
         .workspace_worktrees(&workspace, true)
         .unwrap()
         .unwrap();
-    let source = worktrees.checkout(&id, Some("source-work")).unwrap();
+    let source = worktrees.checkout(&id, Some(names::source())).unwrap();
     state
         .store()
         .store_session_checkout(&session_path, &source)
@@ -2275,11 +2272,11 @@ fn a_new_worktree_starts_at_the_source_sessions_current_branch() {
             "from-nowhere",
             None,
             None,
-            Some("no-such-branch"),
+            Some(names::missing()),
         )
         .unwrap_err();
     assert!(
-        format!("{error:#}").contains("base branch no-such-branch does not exist"),
+        format!("{error:#}").contains(&format!("base branch {} does not exist", names::missing())),
         "{error:#}"
     );
 }
@@ -2300,7 +2297,7 @@ fn a_fresh_worktree_plan_uses_a_new_directory_and_validates_its_source() {
         .workspace_worktrees(&workspace, true)
         .unwrap()
         .unwrap();
-    let source = worktrees.checkout(&id, Some("source-work")).unwrap();
+    let source = worktrees.checkout(&id, Some(names::source())).unwrap();
     state
         .store()
         .store_session_checkout(&session_path, &source)
@@ -2351,7 +2348,7 @@ fn a_session_predating_the_record_is_given_one() {
         .unwrap()
         .unwrap();
     let path = worktrees
-        .checkout(&id, Some("fix-the-flaky-test"))
+        .checkout(&id, Some(names::topic()))
         .unwrap()
         .path
         .unwrap();
@@ -2371,10 +2368,10 @@ fn a_session_predating_the_record_is_given_one() {
     );
     // A different Session in the same Workspace still has none of its own,
     // and is not handed its neighbour's.
-    let other = workspace.path.join("sessions").join("1757000000000-9-9");
+    let other = workspace.path.join("sessions").join(names::other());
     assert_eq!(
         state
-            .session_checkout(&other, &workspace.id, "1757000000000-9-9")
+            .session_checkout(&other, &workspace.id, names::other())
             .ok()
             .flatten(),
         None
@@ -2442,8 +2439,8 @@ fn a_workspace_on_a_linked_worktree_plans_without_a_mount_conflict() {
     std::fs::create_dir_all(&host).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
     git.init(&host);
-    let worktree = host.join(".worktrees/sandbox-base");
-    git.create_worktree(&host, "sandbox-base", &worktree)
+    let worktree = host.join(".worktrees").join(names::linked());
+    git.create_worktree(&host, names::topic(), &worktree)
         .unwrap();
 
     let state = ServerState::with_git(git.clone(), store.clone());
@@ -3860,7 +3857,7 @@ fn branches_are_found_through_branches_and_a_cycle_ends() {
 fn a_worktree_launch_is_confined_to_the_workspaces_subdirectory() {
     let directory = tempfile::tempdir().unwrap();
     let store = directory.path().join("store");
-    let repository = directory.path().join("repository");
+    let repository = directory.path().join(names::checkout());
     let host = repository.join("apps/visa");
     std::fs::create_dir_all(&host).unwrap();
     let git = Arc::new(crate::git::FakeGit::new());
@@ -3994,7 +3991,9 @@ fn an_existing_checkout_requires_a_resolvable_workspace_repository() {
         .create_workspace(&host, None, None)
         .unwrap();
     let state = ServerState::with_git(crate::git::FakeGit::shared(), store);
-    let mut recorded = Some(crate::worktree::Checkout::at(temp.path().join("old")));
+    let mut recorded = Some(crate::worktree::Checkout::at(
+        temp.path().join(names::missing()),
+    ));
     assert!(state
         .launch_worktrees(&workspace, false, &mut recorded)
         .is_err());
@@ -4006,7 +4005,7 @@ fn resume_recovers_the_recorded_branch_and_refuses_a_reused_path() {
     let state = &fixture.state;
     let workspace = &fixture.workspace;
     let trees = state.workspace_worktrees(workspace, true).unwrap().unwrap();
-    let checkout = trees.checkout(&fixture.id, Some("original")).unwrap();
+    let checkout = trees.checkout(&fixture.id, Some(names::topic())).unwrap();
     let path = checkout.path.as_deref().unwrap();
     fixture
         .state
@@ -4026,7 +4025,7 @@ fn resume_recovers_the_recorded_branch_and_refuses_a_reused_path() {
     trees.remove(path).unwrap();
     fixture
         .git
-        .create_worktree(&fixture.host, "unrelated", path)
+        .create_worktree(&fixture.host, names::other(), path)
         .unwrap();
     assert!(state.resume_workspace(workspace, &summary).is_err());
     assert_eq!(

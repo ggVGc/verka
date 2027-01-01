@@ -24,3 +24,7 @@ pub mod contract;
 pub mod protocol;
 
 pub use protocol::*;
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

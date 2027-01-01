@@ -1,5 +1,6 @@
 use super::*;
 use crate::activity::{EndReason, IdleReason, StopReason};
+use crate::test_names as names;
 use styra_protocol::event::{TokenUsage, TurnOutcome, TurnUsage};
 use styra_protocol::RawLine;
 use styra_protocol::{Answer, AnswerValue, FileLocation};
@@ -2149,7 +2150,7 @@ fn link_highlight_restores_preview_on_view_or_interaction_switch() {
 #[test]
 fn the_open_preview_or_diff_stays_open_on_the_next_interaction() {
     let target = styra_diff::DiffTarget {
-        worktree: std::path::PathBuf::from("/state/worktrees/session-1"),
+        worktree: std::path::PathBuf::from("/state/worktrees").join(names::linked()),
         branch: None,
         base_branch: None,
         base: "4bf5c35d".into(),
@@ -2163,7 +2164,7 @@ fn the_open_preview_or_diff_stays_open_on_the_next_interaction() {
             styra_protocol::InteractionActivity::Pending,
         );
         interaction.checkout = checkout.then(|| styra_protocol::CheckoutState {
-            worktree: std::path::PathBuf::from("/state/worktrees/session-2"),
+            worktree: std::path::PathBuf::from("/state/worktrees").join(names::separate()),
             repository: std::path::PathBuf::from("/home/me/project"),
             branch: None,
         });

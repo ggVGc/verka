@@ -1,5 +1,6 @@
 use super::*;
 use crate::git::{Git, SystemGit};
+use crate::test_names as names;
 use std::process::Command;
 
 #[test]
@@ -48,7 +49,7 @@ fn rebase_resolution_branches_share_the_checkout_and_leave_the_source_context_un
     let parent_journal = parent.path().to_path_buf();
     drop(parent);
     let selection = fixture.state.stored_summary(&fixture.id).unwrap().selection;
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     let mut status = pending_rebase(source.clone());
     let record = fixture.session.clone();
     let mut branches = Vec::new();
@@ -212,7 +213,7 @@ fn conflict_resolution_can_branch_while_its_own_automatic_action_is_applied() {
             .store_provider_session_id(&fixture.session, "original")
             .unwrap();
         // Prepare a rebase onto the source branch's current commit.
-        let source = git(&fixture.host, &["rev-parse", "main"]);
+        let source = git(&fixture.host, &["rev-parse", names::base()]);
         let mut status = pending_rebase(source);
         let record = fixture.session.clone();
         // Hold the action's lock on the interaction, as `start_rebase` and
@@ -402,14 +403,14 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
         );
         let unrelated_session = journal.path().parent().unwrap().to_path_buf();
         drop(journal);
-        let unrelated_path = fixture.host.parent().unwrap().join("unrelated");
+        let unrelated_path = fixture.host.parent().unwrap().join(names::linked());
         git(
             &fixture.host,
             &[
                 "worktree",
                 "add",
                 "-b",
-                "unrelated",
+                names::separate(),
                 unrelated_path.to_str().unwrap(),
             ],
         );
@@ -421,7 +422,7 @@ fn an_action_without_an_integration_checkout_does_not_refuse_unrelated_interacti
                 &crate::worktree::Checkout {
                     path: Some(unrelated_path),
                     subdirectory: None,
-                    branch: "unrelated".into(),
+                    branch: names::separate().into(),
                     branched_from: None,
                 },
             )
@@ -527,14 +528,14 @@ fn completion_allows_work_on_the_branch_of_a_workspace_in_a_linked_worktree() {
 #[test]
 fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
     let fixture = Fixture::new();
-    let worktree = fixture.host.join(".worktrees/feature");
+    let worktree = fixture.host.join(".worktrees").join(names::linked());
     git(
         &fixture.host,
         &[
             "worktree",
             "add",
             "-b",
-            "feature",
+            names::topic(),
             worktree.to_str().unwrap(),
         ],
     );
@@ -575,7 +576,7 @@ fn completion_checks_an_unrecorded_worktree_the_agent_moved_into() {
             .unwrap(),
         CompletionState::Active
     );
-    git(&fixture.host, &["merge", "--ff-only", "feature"]);
+    git(&fixture.host, &["merge", "--ff-only", names::topic()]);
     fixture
         .state
         .handle(Request::SetSessionCompleted {
@@ -704,14 +705,14 @@ fn completion_allows_shared_work_but_blocks_the_last_active_interaction() {
 #[test]
 fn completion_counts_active_interactions_in_an_unrecorded_worktree() {
     let fixture = Fixture::new();
-    let worktree = fixture.host.join(".worktrees/feature");
+    let worktree = fixture.host.join(".worktrees").join(names::linked());
     git(
         &fixture.host,
         &[
             "worktree",
             "add",
             "-b",
-            "feature",
+            names::topic(),
             worktree.to_str().unwrap(),
         ],
     );
@@ -922,7 +923,7 @@ fn a_landed_integration_is_listed_with_the_branch_it_landed_on() {
             .unwrap()
             .integration,
         Some(crate::protocol::Integration {
-            branch: Some("main".into()),
+            branch: Some(names::base().into()),
             commit: "0123456789abcdef".into(),
         })
     );
@@ -982,14 +983,17 @@ fn a_shared_active_checkout_is_not_integrated_or_removed() {
         .run_integration(&fixture.id, fixture.progress())
         .is_err());
     assert!(fixture.path().exists());
-    assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "1");
+    assert_eq!(
+        git(&fixture.host, &["rev-list", "--count", names::base()]),
+        "1"
+    );
 }
 
 #[test]
 fn a_source_that_advanced_after_rebase_is_rejected_without_staging() {
     let fixture = Fixture::new();
     fixture.feature();
-    assert!(SystemGit.rebase(fixture.path(), "main").unwrap());
+    assert!(SystemGit.rebase(fixture.path(), names::base()).unwrap());
     std::fs::write(fixture.host.join("upstream"), "upstream").unwrap();
     SystemGit
         .commit_all(&fixture.host, "advanced source")
@@ -1018,7 +1022,7 @@ fn the_diff_base_follows_the_integration_target_through_a_rebase() {
         base(&fixture),
         crate::protocol::DiffBase {
             base: initial,
-            branch: Some("main".into()),
+            branch: Some(names::base().into()),
         }
     );
 
@@ -1028,7 +1032,7 @@ fn the_diff_base_follows_the_integration_target_through_a_rebase() {
         base(&fixture),
         crate::protocol::DiffBase {
             base: advanced,
-            branch: Some("main".into()),
+            branch: Some(names::base().into()),
         }
     );
 }
@@ -1037,7 +1041,7 @@ fn the_diff_base_follows_the_integration_target_through_a_rebase() {
 fn comparison_branch_is_persisted_validated_and_can_be_reset() {
     let fixture = Fixture::new();
     let initial = fixture.state.diff_base(&fixture.id).unwrap().unwrap();
-    git(fixture.path(), &["branch", "comparison"]);
+    git(fixture.path(), &["branch", names::target()]);
     fixture.feature();
     let id = fixture.id.clone();
     fixture
@@ -1075,7 +1079,7 @@ fn comparison_branch_is_persisted_validated_and_can_be_reset() {
             .branched_from,
         fixture.checkout.branched_from
     );
-    for branch in ["missing", "main~1"] {
+    for branch in [names::missing(), format!("{}~1", names::base()).as_str()] {
         assert!(fixture
             .state
             .handle(Request::SetDiffBranch {
@@ -1098,14 +1102,14 @@ fn comparison_branch_is_persisted_validated_and_can_be_reset() {
 #[test]
 fn comparison_branches_work_without_a_styra_checkout_record() {
     let fixture = Fixture::new();
-    let external = fixture.host.join("external");
+    let external = fixture.host.join(names::linked());
     git(
         &fixture.host,
         &[
             "worktree",
             "add",
             "-b",
-            "external",
+            names::external(),
             external.to_str().unwrap(),
         ],
     );
@@ -1146,13 +1150,13 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
         else {
             panic!("expected branches");
         };
-        assert!(branches.contains(&"main".into()));
-        assert!(branches.contains(&"external".into()));
+        assert!(branches.contains(&names::base().into()));
+        assert!(branches.contains(&names::external().into()));
         fixture
             .state
             .handle(Request::SetDiffBranch {
                 id: id.clone(),
-                branch: Some("external".into()),
+                branch: Some(names::external().into()),
             })
             .unwrap();
         let expected_base = if root == external || reported.is_some() {
@@ -1168,7 +1172,7 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
             reopened.diff_base(&id).unwrap().unwrap(),
             crate::protocol::DiffBase {
                 base: expected_base,
-                branch: Some("external".into()),
+                branch: Some(names::external().into()),
             }
         );
         fixture
@@ -1187,7 +1191,7 @@ fn comparison_branches_work_without_a_styra_checkout_record() {
 #[test]
 fn comparison_branches_are_sorted_by_commit_date() {
     let fixture = Fixture::new();
-    git(fixture.path(), &["branch", "z-newest"]);
+    git(fixture.path(), &["branch", names::other()]);
     let output = Command::new("git")
         .arg("-C")
         .arg(fixture.path())
@@ -1196,7 +1200,7 @@ fn comparison_branches_are_sorted_by_commit_date() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    git(fixture.path(), &["branch", "-f", "z-newest", "HEAD"]);
+    git(fixture.path(), &["branch", "-f", names::other(), "HEAD"]);
     let Response::DiffBranches(branches) = fixture
         .state
         .handle(Request::DiffBranches {
@@ -1206,11 +1210,11 @@ fn comparison_branches_are_sorted_by_commit_date() {
     else {
         panic!("expected branches");
     };
-    assert_eq!(
-        &branches[..2],
-        &[fixture.checkout.branch.clone(), "z-newest".into()]
-    );
-    assert_eq!(branches.last().unwrap(), "main");
+    // Both branches point to HEAD, so Git breaks the date tie by ref name.
+    let mut newest = [fixture.checkout.branch.as_str(), names::other()];
+    newest.sort();
+    assert_eq!(branches[..2], newest);
+    assert_eq!(branches.last().unwrap(), names::base());
 }
 
 struct Fixture {
@@ -1240,9 +1244,9 @@ fn git(path: &Path, arguments: &[&str]) -> String {
 impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let host = directory.path().join("repository");
+        let host = directory.path().join(names::checkout());
         std::fs::create_dir(&host).unwrap();
-        git(&host, &["init", "-b", "main"]);
+        git(&host, &["init", "-b", names::base()]);
         git(&host, &["config", "user.name", "Integration Test"]);
         git(&host, &["config", "user.email", "integration@example.test"]);
         std::fs::write(host.join("file"), "original\n").unwrap();
@@ -1346,7 +1350,7 @@ fn integration_requires_all_descendant_branches_to_be_closed() {
     let (parent, _) = fixture.branch_record(&fixture.id, CompletionState::Completed);
     fixture.branch_record(&fixture.id, CompletionState::Sealed);
     fixture.branch_record("another-interaction", CompletionState::Active);
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     for (parent, completed) in [
         (&fixture.id, CompletionState::Completed),
         (&parent, CompletionState::Abandoned),
@@ -1366,7 +1370,7 @@ fn integration_requires_all_descendant_branches_to_be_closed() {
             assert!(message.contains("still open"), "{message}");
             assert!(message.contains(&branch), "{message}");
         }
-        assert_eq!(git(&fixture.host, &["rev-parse", "main"]), source);
+        assert_eq!(git(&fixture.host, &["rev-parse", names::base()]), source);
         assert!(fixture.path().exists());
         assert!(fixture
             .state
@@ -1449,7 +1453,7 @@ fn wait_for_rebase(fixture: &Fixture) -> crate::protocol::RebaseStatus {
 fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore_copies() {
     let fixture = Fixture::new();
     let initial = git(&fixture.host, &["rev-parse", "HEAD"]);
-    git(&fixture.host, &["branch", "other", &initial]);
+    git(&fixture.host, &["branch", names::other(), &initial]);
     // Changes belonging to the old source must not follow the interaction.
     std::fs::write(fixture.host.join("old-source"), "old source\n").unwrap();
     SystemGit.commit_all(&fixture.host, "old source").unwrap();
@@ -1457,7 +1461,7 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
     assert!(wait_for_rebase(&fixture).succeeded);
     fixture.feature();
     let old_head = git(fixture.path(), &["rev-parse", "HEAD"]);
-    git(&fixture.host, &["switch", "other"]);
+    git(&fixture.host, &["switch", names::other()]);
     std::fs::write(fixture.host.join("new-source"), "new source\n").unwrap();
     SystemGit.commit_all(&fixture.host, "new source").unwrap();
     let target = git(&fixture.host, &["rev-parse", "HEAD"]);
@@ -1465,7 +1469,7 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
         .state
         .handle(Request::RetargetSession {
             id: fixture.id.clone(),
-            target: "other".into(),
+            target: names::other().into(),
         })
         .unwrap();
     let status = wait_for_rebase(&fixture);
@@ -1485,12 +1489,19 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
     assert_eq!(
         retargeted.branched_from.as_ref().unwrap(),
         &crate::protocol::BranchPoint {
-            branch: Some("other".into()),
+            branch: Some(names::other().into()),
             commit: target,
         }
     );
     assert_eq!(
-        git(fixture.path(), &["rev-list", "--count", "other..HEAD"]),
+        git(
+            fixture.path(),
+            &[
+                "rev-list",
+                "--count",
+                format!("{}..HEAD", names::other()).as_str()
+            ]
+        ),
         "2"
     );
     assert!(!fixture.path().join("old-source").exists());
@@ -1514,7 +1525,7 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
     );
     assert_eq!(
         history[0].branched_from.as_ref().unwrap().branch.as_deref(),
-        Some("main")
+        Some(names::base())
     );
     // A new server reads the same history and can restore it.
     let restarted = ServerState::with_git(
@@ -1545,7 +1556,7 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
             .unwrap()
             .branch
             .as_deref(),
-        Some("main")
+        Some(names::base())
     );
     // Restoring saved the retargeted commits as a new copy in place of the restored one.
     let history = fixture
@@ -1579,10 +1590,10 @@ fn retarget_keeps_the_branch_name_moves_only_interaction_commits_and_can_restore
 fn retarget_history_survives_worktree_cleanup() {
     let fixture = Fixture::new();
     fixture.feature();
-    git(&fixture.host, &["branch", "other"]);
+    git(&fixture.host, &["branch", names::other()]);
     fixture
         .state
-        .start_checkout_change(&fixture.id, Some("other"), None)
+        .start_checkout_change(&fixture.id, Some(names::other()), None)
         .unwrap();
     assert!(wait_for_rebase(&fixture).succeeded);
     let retargeted_head = git(fixture.path(), &["rev-parse", "HEAD"]);
@@ -1643,13 +1654,13 @@ fn retarget_history_survives_worktree_cleanup() {
 #[test]
 fn retarget_rejects_invalid_targets_and_dirty_worktrees_without_history_changes() {
     let fixture = Fixture::new();
-    git(&fixture.host, &["branch", "other"]);
+    git(&fixture.host, &["branch", names::other()]);
     for target in [
-        "missing",
+        names::missing(),
         "HEAD",
-        "main",
-        "main~1",
-        "main^{commit}",
+        names::base(),
+        format!("{}~1", names::base()).as_str(),
+        format!("{}^{{commit}}", names::base()).as_str(),
         "--invalid",
         &fixture.checkout.branch,
     ] {
@@ -1661,11 +1672,11 @@ fn retarget_rejects_invalid_targets_and_dirty_worktrees_without_history_changes(
     std::fs::write(fixture.path().join("dirty"), "work").unwrap();
     assert!(fixture
         .state
-        .start_checkout_change(&fixture.id, Some("other"), None)
+        .start_checkout_change(&fixture.id, Some(names::other()), None)
         .is_err());
     assert!(fixture
         .state
-        .start_checkout_change(&fixture.id, None, Some("other"))
+        .start_checkout_change(&fixture.id, None, Some(names::other()))
         .is_err());
     assert!(fixture
         .state
@@ -1694,15 +1705,15 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
     std::fs::write(fixture.path().join("file"), "feature\n").unwrap();
     SystemGit.commit_all(fixture.path(), "feature").unwrap();
     let original_head = git(fixture.path(), &["rev-parse", "HEAD"]);
-    git(&fixture.host, &["switch", "-c", "other"]);
+    git(&fixture.host, &["switch", "-c", names::other()]);
     std::fs::write(fixture.host.join("file"), "target\n").unwrap();
     SystemGit.commit_all(&fixture.host, "target").unwrap();
     let target = git(&fixture.host, &["rev-parse", "HEAD"]);
     // Prepare the fork without launching a real provider; supply a resolver below.
     let mut checkout = fixture.checkout.clone();
-    checkout.branched_from.as_mut().unwrap().branch = Some("other".into());
+    checkout.branched_from.as_mut().unwrap().branch = Some(names::other().into());
     let saved = crate::protocol::SavedBranch {
-        branch: "styra/test-saved".into(),
+        branch: names::saved().into(),
         branched_from: fixture.checkout.branched_from.clone(),
     };
     SystemGit
@@ -1737,7 +1748,7 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
     assert!(SystemGit.rebase_in_progress(fixture.path()).unwrap());
     assert!(fixture
         .state
-        .start_checkout_change(&fixture.id, Some("main"), None)
+        .start_checkout_change(&fixture.id, Some(names::base()), None)
         .is_err());
     let mut resolved = false;
     fixture
@@ -1758,7 +1769,7 @@ fn retarget_conflicts_use_the_rebase_resolver_and_retain_a_copy_of_the_branch() 
         .unwrap();
     assert!(resolved);
     assert_eq!(
-        git(&fixture.host, &["rev-parse", "styra/test-saved"]),
+        git(&fixture.host, &["rev-parse", names::saved()]),
         original_head
     );
     assert_eq!(
@@ -1782,7 +1793,7 @@ fn standalone_rebase_updates_the_base_and_keeps_the_interaction() {
     fixture.feature();
     std::fs::write(fixture.host.join("upstream"), "upstream\n").unwrap();
     SystemGit.commit_all(&fixture.host, "upstream").unwrap();
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     fixture.state.start_rebase(&fixture.id).unwrap();
     let status = wait_for_rebase(&fixture);
     assert!(status.succeeded, "{}", status.message);
@@ -1796,9 +1807,16 @@ fn standalone_rebase_updates_the_base_and_keeps_the_interaction() {
     assert_eq!(stored.path, fixture.checkout.path);
     assert_eq!(stored.branch, fixture.checkout.branch);
     assert_eq!(stored.branched_from.unwrap().commit, source);
-    assert_eq!(git(&fixture.host, &["rev-parse", "main"]), source);
+    assert_eq!(git(&fixture.host, &["rev-parse", names::base()]), source);
     assert_eq!(
-        git(fixture.path(), &["rev-list", "--count", "main..HEAD"]),
+        git(
+            fixture.path(),
+            &[
+                "rev-list",
+                "--count",
+                format!("{}..HEAD", names::base()).as_str()
+            ]
+        ),
         "2"
     );
     assert!(fixture.path().join("upstream").exists());
@@ -1824,7 +1842,7 @@ fn standalone_rebase_allows_a_checkout_shared_only_with_its_own_branches() {
     fixture.feature();
     std::fs::write(fixture.host.join("upstream"), "upstream\n").unwrap();
     SystemGit.commit_all(&fixture.host, "upstream").unwrap();
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     let (child, child_path) = fixture.branch_record(&fixture.id, CompletionState::Active);
     let (_, grandchild_path) = fixture.branch_record(&child, CompletionState::Active);
     for path in [&child_path, &grandchild_path] {
@@ -1976,7 +1994,7 @@ fn standalone_rebase_restores_a_removed_checkout() {
 fn standalone_rebase_records_the_pinned_source_even_if_the_branch_advances() {
     let fixture = Fixture::new();
     fixture.feature();
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     std::fs::write(fixture.host.join("later"), "later\n").unwrap();
     SystemGit.commit_all(&fixture.host, "later").unwrap();
     let mut status = pending_rebase(source.clone());
@@ -2008,7 +2026,7 @@ fn standalone_rebase_records_the_pinned_source_even_if_the_branch_advances() {
 fn standalone_rebase_resolves_conflicts_before_recording_the_base() {
     let fixture = Fixture::new();
     fixture.conflict();
-    let source = git(&fixture.host, &["rev-parse", "main"]);
+    let source = git(&fixture.host, &["rev-parse", names::base()]);
     let mut status = pending_rebase(source.clone());
     let record = fixture.session.clone();
     let mut called = false;
@@ -2073,7 +2091,7 @@ fn standalone_rebase_resolves_conflicts_before_recording_the_base() {
 fn standalone_rebase_keeps_the_old_base_when_conflict_resolution_fails() {
     let fixture = Fixture::new();
     fixture.conflict();
-    let mut status = pending_rebase(git(&fixture.host, &["rev-parse", "main"]));
+    let mut status = pending_rebase(git(&fixture.host, &["rev-parse", names::base()]));
     assert!(fixture
         .state
         .run_rebase_with_resolver(
@@ -2103,7 +2121,7 @@ fn standalone_rebase_keeps_the_old_base_when_conflict_resolution_fails() {
 fn standalone_rebase_refuses_an_unrelated_conflicted_rebase() {
     let fixture = Fixture::new();
     fixture.conflict();
-    assert!(!SystemGit.rebase(fixture.path(), "main").unwrap());
+    assert!(!SystemGit.rebase(fixture.path(), names::base()).unwrap());
     assert!(fixture.state.start_rebase(&fixture.id).is_err());
     assert_eq!(
         fixture
@@ -2126,7 +2144,10 @@ fn integration_rebases_squashes_cleans_up_and_seals() {
         .state
         .run_integration(&fixture.id, fixture.progress())
         .unwrap();
-    assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "3");
+    assert_eq!(
+        git(&fixture.host, &["rev-list", "--count", names::base()]),
+        "3"
+    );
     assert_eq!(
         git(&fixture.host, &["log", "-1", "--format=%B"]),
         fixture.progress().message
@@ -2143,10 +2164,10 @@ fn integration_rebases_squashes_cleans_up_and_seals() {
         .unwrap()
         .integration
         .unwrap();
-    assert_eq!(integration.branch.as_deref(), Some("main"));
+    assert_eq!(integration.branch.as_deref(), Some(names::base()));
     assert_eq!(
         Some(integration.commit),
-        SystemGit.commit(&fixture.host, "main").unwrap()
+        SystemGit.commit(&fixture.host, names::base()).unwrap()
     );
     assert!(fixture
         .state
@@ -2186,13 +2207,22 @@ fn integration_rebases_squashes_cleans_up_and_seals() {
 fn a_source_not_checked_out_gets_a_temporary_checkout() {
     let fixture = Fixture::new();
     fixture.feature();
-    git(&fixture.host, &["checkout", "-b", "other"]);
+    git(&fixture.host, &["checkout", "-b", names::other()]);
     fixture
         .state
         .run_integration(&fixture.id, fixture.progress())
         .unwrap();
-    assert_eq!(git(&fixture.host, &["branch", "--show-current"]), "other");
-    assert_eq!(git(&fixture.host, &["show", "main:feature"]), "two");
+    assert_eq!(
+        git(&fixture.host, &["branch", "--show-current"]),
+        names::other()
+    );
+    assert_eq!(
+        git(
+            &fixture.host,
+            &["show", format!("{}:feature", names::base()).as_str()]
+        ),
+        "two"
+    );
     assert!(!fixture.session.join("integration-source").exists());
 }
 
@@ -2200,7 +2230,7 @@ fn a_source_not_checked_out_gets_a_temporary_checkout() {
 fn rebase_conflicts_are_retained_and_can_be_resolved_then_integrated() {
     let fixture = Fixture::new();
     fixture.conflict();
-    assert!(!SystemGit.rebase(fixture.path(), "main").unwrap());
+    assert!(!SystemGit.rebase(fixture.path(), names::base()).unwrap());
     assert!(SystemGit.rebase_in_progress(fixture.path()).unwrap());
     assert_eq!(
         fixture
@@ -2234,7 +2264,10 @@ fn dirty_checkouts_are_rejected_before_starting_integration() {
         .start_integration(&fixture.id, "message")
         .is_err());
     assert!(fixture.path().exists());
-    assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "1");
+    assert_eq!(
+        git(&fixture.host, &["rev-list", "--count", names::base()]),
+        "1"
+    );
     std::fs::remove_file(fixture.host.join("untracked")).unwrap();
     std::fs::write(fixture.path().join("untracked"), "keep me too").unwrap();
     assert!(fixture
@@ -2274,14 +2307,17 @@ fn cleanup_retry_after_worktree_removal_seals() {
             .unwrap(),
         CompletionState::Sealed
     );
-    assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "2");
+    assert_eq!(
+        git(&fixture.host, &["rev-list", "--count", names::base()]),
+        "2"
+    );
 }
 
 #[test]
 fn cleanup_retry_does_not_create_another_squash_commit() {
     let fixture = Fixture::new();
     fixture.feature();
-    assert!(SystemGit.rebase(fixture.path(), "main").unwrap());
+    assert!(SystemGit.rebase(fixture.path(), names::base()).unwrap());
     let commit = SystemGit
         .squash_merge(&fixture.host, &fixture.checkout.branch, "approved message")
         .unwrap();
@@ -2307,7 +2343,10 @@ fn cleanup_retry_does_not_create_another_squash_commit() {
         .state
         .run_integration(&fixture.id, progress)
         .unwrap();
-    assert_eq!(git(&fixture.host, &["rev-list", "--count", "main"]), "2");
+    assert_eq!(
+        git(&fixture.host, &["rev-list", "--count", names::base()]),
+        "2"
+    );
     assert_eq!(
         git(&fixture.host, &["log", "-1", "--format=%s"]),
         "approved message"

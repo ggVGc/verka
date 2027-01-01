@@ -1,5 +1,6 @@
 use super::*;
 use crate::protocol::BranchHistory;
+use crate::test_names as names;
 use genta::session::{Message, Role, Session};
 
 fn seed(transcripts: &MemoryTranscripts, provider: Provider, id: &str) -> Session {
@@ -67,7 +68,7 @@ fn branches_store_the_selected_history_in_the_new_checkout_and_preserve_the_sour
                 provider,
                 provider,
                 "branch",
-                Path::new("/branch-checkout"),
+                &Path::new("/").join(names::linked()),
                 super::super::BranchPoint {
                     at_ms: Some(
                         super::super::parse_rfc3339_ms("2026-08-21T10:00:01.000Z").unwrap(),
@@ -84,7 +85,7 @@ fn branches_store_the_selected_history_in_the_new_checkout_and_preserve_the_sour
             )
             .unwrap();
             assert_eq!(branch.id, "branch");
-            assert_eq!(branch.cwd, "/branch-checkout");
+            assert_eq!(branch.cwd, format!("/{}", names::linked()));
             let expected = match history {
                 BranchHistory::ThroughSelected => &source.messages[..2],
                 BranchHistory::SelectedOnly => &source.messages[1..2],

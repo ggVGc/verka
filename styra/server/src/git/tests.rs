@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 #[test]
 fn finds_the_checkout_from_a_nested_directory() {
@@ -34,11 +35,12 @@ fn a_directory_outside_git_is_not_a_repository() {
 #[test]
 fn linked_worktrees_report_the_shared_common_directory() {
     let root = temporary_directory("linked");
-    let checkout = root.join("checkout");
-    let linked = root.join("linked");
+    let checkout = root.join(names::checkout());
+    let linked = root.join(names::linked());
     let git = FakeGit::new();
     git.init(&checkout);
-    git.create_worktree(&checkout, "feature", &linked).unwrap();
+    git.create_worktree(&checkout, names::topic(), &linked)
+        .unwrap();
 
     let repository = git.discover(&linked).unwrap().unwrap();
     assert_eq!(repository.root, linked.canonicalize().unwrap());
@@ -97,11 +99,12 @@ fn a_plain_checkout_mounts_its_root_and_its_history() {
 #[test]
 fn a_linked_worktree_can_write_both_its_own_metadata_and_the_shared_history() {
     let base = temporary_directory("mounts-linked");
-    let checkout = base.join("checkout");
-    let linked = base.join("linked");
+    let checkout = base.join(names::checkout());
+    let linked = base.join(names::linked());
     let git = FakeGit::new();
     let main = git.init(&checkout);
-    git.create_worktree(&checkout, "feature", &linked).unwrap();
+    git.create_worktree(&checkout, names::topic(), &linked)
+        .unwrap();
     let worktree_git = git.directories(&linked).unwrap().git_dir;
 
     let mounts = git.mounts(&linked).unwrap();
@@ -135,7 +138,7 @@ fn a_linked_worktree_can_write_both_its_own_metadata_and_the_shared_history() {
 #[test]
 fn a_git_dir_outside_the_common_directory_is_mounted_in_its_own_right() {
     let base = temporary_directory("mounts-separate");
-    let root = base.join("checkout");
+    let root = base.join(names::checkout());
     let git_dir = base.join("elsewhere/git");
     std::fs::create_dir_all(&git_dir).unwrap();
     let git = FakeGit::new();
@@ -162,7 +165,7 @@ fn a_git_dir_outside_the_common_directory_is_mounted_in_its_own_right() {
 #[test]
 fn the_enclosing_root_is_the_nearest_directory_holding_a_git() {
     let base = temporary_directory("enclosing");
-    let root = base.join("checkout");
+    let root = base.join(names::checkout());
     let nested = root.join("one/two");
     std::fs::create_dir_all(nested.join(".git-not-this-one")).unwrap();
     let git = FakeGit::new();
@@ -182,14 +185,18 @@ fn the_enclosing_root_is_the_nearest_directory_holding_a_git() {
 #[test]
 fn a_worktree_contributes_the_directories_holding_its_history() {
     let base = temporary_directory("history");
-    let main = base.join("main");
-    let worktree_git = main.join(".git/worktrees/feature");
-    let worktree = base.join("feature");
+    let main = base.join(names::checkout());
+    let worktree_git = main.join(".git/worktrees").join(names::linked());
+    let worktree = base.join(names::linked());
     std::fs::create_dir_all(&worktree_git).unwrap();
     std::fs::create_dir_all(&worktree).unwrap();
     std::fs::write(
         worktree.join(".git"),
-        "gitdir: ../main/.git/worktrees/feature\n",
+        format!(
+            "gitdir: ../{}/.git/worktrees/{}\n",
+            names::checkout(),
+            names::linked()
+        ),
     )
     .unwrap();
     std::fs::write(worktree_git.join("commondir"), "../..\n").unwrap();
@@ -212,14 +219,14 @@ fn a_worktree_contributes_the_directories_holding_its_history() {
 #[test]
 fn the_fake_refuses_a_branch_that_already_exists() {
     let base = temporary_directory("duplicate-branch");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     let git = FakeGit::new();
     git.init(&checkout);
-    git.create_worktree(&checkout, "feature", &base.join("one"))
+    git.create_worktree(&checkout, names::topic(), &base.join(names::linked()))
         .unwrap();
 
     let error = git
-        .create_worktree(&checkout, "feature", &base.join("two"))
+        .create_worktree(&checkout, names::topic(), &base.join(names::separate()))
         .unwrap_err()
         .to_string();
 

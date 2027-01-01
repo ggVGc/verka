@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use std::path::PathBuf;
 use styra_protocol::{CompletionState, InteractionActivity};
 
@@ -11,7 +12,7 @@ pub(crate) fn interaction(id: &str, activity: InteractionActivity) -> Interactio
         tags: Vec::new(),
         workspace_id: "workspace".into(),
         selection: styra_protocol::agent::Selection::parse("codex").unwrap(),
-        workspace: PathBuf::from("/workspace"),
+        workspace: PathBuf::from(names::root()),
         activity,
         activity_reason: None,
         activity_since_ms: 0,
@@ -568,7 +569,7 @@ fn finishing_prefers_the_same_worktree_before_the_rest_of_the_workspace() {
             for sibling_before in [false, true] {
                 let mut finished = completed("finished");
                 finished.completed = finished_state;
-                finished.workspace = PathBuf::from("/worktrees/shared");
+                finished.workspace = PathBuf::from("/worktrees").join(names::shared());
                 let mut sibling = interaction("sibling", InteractionActivity::Pending);
                 sibling.workspace = finished.workspace.clone();
                 let other_worktree = interaction("other-worktree", InteractionActivity::Running);
@@ -592,7 +593,7 @@ fn finishing_prefers_the_same_worktree_before_the_rest_of_the_workspace() {
 #[test]
 fn finishing_skips_stopped_and_finished_worktree_siblings() {
     let mut finished = completed("finished");
-    finished.workspace = PathBuf::from("/worktrees/shared");
+    finished.workspace = PathBuf::from("/worktrees").join(names::shared());
     let mut stopped = interaction("stopped", InteractionActivity::Stopped);
     stopped.workspace = finished.workspace.clone();
     let mut done = interaction("done", InteractionActivity::Pending);
@@ -1126,11 +1127,11 @@ fn workspace_scope_filters_navigation_and_can_return_to_all() {
 fn navigation_follows_the_workspace_grouped_display_order() {
     let in_worktree = |id: &str| {
         let mut interaction = interaction(id, InteractionActivity::Pending);
-        interaction.workspace = PathBuf::from("/worktrees/feature");
+        interaction.workspace = PathBuf::from("/worktrees").join(names::linked());
         interaction.checkout = Some(styra_protocol::CheckoutState {
-            worktree: PathBuf::from("/worktrees/feature"),
-            repository: PathBuf::from("/workspace"),
-            branch: Some("feature".into()),
+            worktree: PathBuf::from("/worktrees").join(names::linked()),
+            repository: PathBuf::from(names::root()),
+            branch: Some(names::topic().into()),
         });
         interaction
     };
@@ -1276,7 +1277,7 @@ fn worktree(mut interaction: InteractionSummary, branch: &str, into: &str) -> In
     interaction.workspace = path.clone();
     interaction.checkout = Some(styra_protocol::CheckoutState {
         worktree: path,
-        repository: PathBuf::from("/workspace"),
+        repository: PathBuf::from(names::root()),
         branch: Some(branch.into()),
     });
     interaction.branched_from = Some(styra_protocol::BranchPoint {
@@ -1313,19 +1314,47 @@ fn branches_nest_by_source_whatever_their_checkout() {
             interaction("tidy", Pending),
             // Branched, in the same (main) checkout.
             branched("tidy-more", Pending, "tidy"),
-            worktree(interaction("rework", Pending), "auth", "main"),
+            worktree(
+                interaction("rework", Pending),
+                names::source(),
+                names::base(),
+            ),
             // Branched, in the same worktree.
-            worktree(branched("jwt", Pending, "rework"), "auth", "main"),
+            worktree(
+                branched("jwt", Pending, "rework"),
+                names::source(),
+                names::base(),
+            ),
             // Not branched, in the same worktree.
-            worktree(interaction("review", Pending), "auth", "main"),
+            worktree(
+                interaction("review", Pending),
+                names::source(),
+                names::base(),
+            ),
             // Not branched, two side by side in a worktree made from
             // that one.
-            worktree(interaction("tests", Pending), "tests", "auth"),
-            worktree(interaction("fixtures", Pending), "tests", "auth"),
+            worktree(
+                interaction("tests", Pending),
+                names::child(),
+                names::source(),
+            ),
+            worktree(
+                interaction("fixtures", Pending),
+                names::child(),
+                names::source(),
+            ),
             // Branched, into a worktree made from the source's.
-            worktree(branched("spike", Pending, "rework"), "spike", "auth"),
+            worktree(
+                branched("spike", Pending, "rework"),
+                names::sibling(),
+                names::source(),
+            ),
             // Branched, into an unrelated worktree.
-            worktree(branched("docs", Pending, "rework"), "docs", "main"),
+            worktree(
+                branched("docs", Pending, "rework"),
+                names::other(),
+                names::base(),
+            ),
         ],
         vec![],
     );
@@ -1357,10 +1386,26 @@ fn the_worktree_jump_cycles_through_the_cursors_worktree() {
         vec![
             interaction("tidy", Pending),
             branched("tidy-more", Pending, "tidy"),
-            worktree(interaction("rework", Pending), "auth", "main"),
-            worktree(branched("jwt", Pending, "rework"), "auth", "main"),
-            worktree(branched("spike", Pending, "rework"), "spike", "auth"),
-            worktree(interaction("review", Pending), "auth", "main"),
+            worktree(
+                interaction("rework", Pending),
+                names::source(),
+                names::base(),
+            ),
+            worktree(
+                branched("jwt", Pending, "rework"),
+                names::source(),
+                names::base(),
+            ),
+            worktree(
+                branched("spike", Pending, "rework"),
+                names::sibling(),
+                names::source(),
+            ),
+            worktree(
+                interaction("review", Pending),
+                names::source(),
+                names::base(),
+            ),
         ],
         vec![],
     );
@@ -1415,8 +1460,16 @@ fn a_branch_in_another_worktree_follows_its_source() {
     live.open(
         vec![
             interaction("newest", Pending),
-            worktree(branched("twig", Pending, "spike"), "twig", "main"),
-            worktree(branched("spike", Pending, "source"), "spike", "main"),
+            worktree(
+                branched("twig", Pending, "spike"),
+                names::child(),
+                names::base(),
+            ),
+            worktree(
+                branched("spike", Pending, "source"),
+                names::sibling(),
+                names::base(),
+            ),
             branched("nested", Pending, "source"),
             interaction("source", Pending),
             interaction("oldest", Pending),
@@ -1445,9 +1498,17 @@ fn entries_sharing_a_worktree_keep_their_own_places() {
     let mut live = LiveInteractions::default();
     live.open(
         vec![
-            worktree(interaction("rework", Pending), "auth", "main"),
+            worktree(
+                interaction("rework", Pending),
+                names::source(),
+                names::base(),
+            ),
             interaction("tidy", Pending),
-            worktree(interaction("review", Pending), "auth", "main"),
+            worktree(
+                interaction("review", Pending),
+                names::source(),
+                names::base(),
+            ),
         ],
         vec![],
     );
@@ -1466,14 +1527,14 @@ fn a_workspace_that_is_itself_a_linked_worktree_is_its_main_checkout() {
     use InteractionActivity::Pending;
     let mut review = interaction("review", Pending);
     review.checkout = Some(styra_protocol::CheckoutState {
-        worktree: PathBuf::from("/workspace"),
+        worktree: PathBuf::from(names::root()),
         repository: PathBuf::from("/clone"),
-        branch: Some("rdfstore-introduction".into()),
+        branch: Some(names::topic().into()),
     });
     let workspaces = vec![crate::workspace::tests::workspace(
         "workspace",
         None,
-        "/workspace",
+        names::root(),
     )];
     assert!(
         in_main_checkout(&review, &workspaces),

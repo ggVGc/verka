@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::{Effort, Provider, Selection};
+use crate::test_names as names;
 
 fn store(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -22,7 +23,7 @@ fn summary(id: &str) -> InteractionSummary {
             model: "sonnet".into(),
             effort: Effort::Medium,
         },
-        workspace: PathBuf::from("/tmp/project"),
+        workspace: PathBuf::from("/tmp").join(names::checkout()),
         activity: InteractionActivity::Running,
         activity_reason: None,
         activity_since_ms: 7,
@@ -32,12 +33,12 @@ fn summary(id: &str) -> InteractionSummary {
         uncommitted_changes: false,
         expected_branch: None,
         checkout: Some(crate::protocol::CheckoutState {
-            worktree: PathBuf::from("/tmp/worktrees/project-session"),
-            repository: PathBuf::from("/tmp/project"),
-            branch: Some("styra/project-session".into()),
+            worktree: PathBuf::from("/tmp/worktrees").join(names::linked()),
+            repository: PathBuf::from("/tmp").join(names::checkout()),
+            branch: Some(names::topic().into()),
         }),
         branched_from: Some(crate::protocol::BranchPoint {
-            branch: Some("main".into()),
+            branch: Some(names::base().into()),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
         }),
         last_message: Some("still going".into()),
@@ -91,8 +92,11 @@ fn a_mirrored_row_is_listed_again_by_the_next_run_as_stopped() {
     // previous run's agent may since have been the last to touch — so a
     // row that lost it would have to show the operator nothing.
     let checkout = restored[0].checkout.as_ref().expect("the checkout is kept");
-    assert_eq!(checkout.branch.as_deref(), Some("styra/project-session"));
-    assert_eq!(checkout.repository, PathBuf::from("/tmp/project"));
+    assert_eq!(checkout.branch.as_deref(), Some(names::topic()));
+    assert_eq!(
+        checkout.repository,
+        PathBuf::from("/tmp").join(names::checkout())
+    );
     assert!(checkout.linked());
     // The previous run's notification is not this run's to raise.
     assert!(!restored[0].idle_unseen);

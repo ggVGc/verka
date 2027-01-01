@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 #[test]
 fn simple_requests_preserve_their_wire_fields_and_round_trip() {
@@ -238,13 +239,13 @@ fn cleaning_worktrees_names_a_workspace_or_none() {
         session_id: "s-1".into(),
         name: None,
         workspace_id: "workspace-1".into(),
-        branch: "styra/tidy-up-s-1".into(),
-        worktree: PathBuf::from("/state/worktrees/tidy-up-s-1"),
+        branch: names::topic().into(),
+        worktree: PathBuf::from("/state/worktrees").join(names::linked()),
         outcome: WorktreeCleanup::Uncommitted,
     }]);
     let json = serde_json::to_value(&response).unwrap();
     assert_eq!(json["type"], "worktrees_cleaned");
-    assert_eq!(json["data"][0]["branch"], "styra/tidy-up-s-1");
+    assert_eq!(json["data"][0]["branch"], names::topic());
     assert_eq!(json["data"][0]["outcome"]["outcome"], "uncommitted");
     assert_eq!(serde_json::from_value::<Response>(json).unwrap(), response);
 }
@@ -258,8 +259,8 @@ fn listing_worktrees_names_a_workspace_or_none() {
 
     let response = Response::Worktrees(vec![WorktreeSummary {
         workspace_id: "workspace-1".into(),
-        worktree: Some(PathBuf::from("/state/worktrees/tidy-up-s-1")),
-        branch: Some("styra/tidy-up-s-1".into()),
+        worktree: Some(PathBuf::from("/state/worktrees").join(names::linked())),
+        branch: Some(names::topic().into()),
         exists: true,
         sessions: vec![WorktreeSession {
             project_directory: None,

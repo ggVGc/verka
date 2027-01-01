@@ -1,6 +1,7 @@
 use super::*;
 use crate::activity::Status;
 use crate::keyboard::Binding;
+use crate::test_names as names;
 use std::path::PathBuf;
 use styra_diff::DiffTarget;
 use styra_protocol::{AttributedMount, DrivaOptions, LaunchMount, Mount, MountAccess, MountOrigin};
@@ -289,27 +290,39 @@ fn the_branch_picker_retargets_or_keeps_a_base() {
     let mut app = App::pending(styra_protocol::agent::Selection::parse("codex").unwrap());
     let client = Client::new(PathBuf::from("/missing.sock"));
     app.branch_picker = Some(BranchPicker::retarget(
-        &["styra/first".into()],
-        vec!["main".into(), "release".into()],
+        &[names::previous().into()],
+        vec![names::base().into(), names::target().into()],
         None,
     ));
-    for c in "release".chars() {
+    for c in names::target().chars() {
         handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Char(c)));
     }
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Enter));
     assert!(app.branch_picker.is_none());
-    assert!(matches!(app.take_request(), Some(Request::Retarget(target)) if target == "release"));
+    assert!(
+        matches!(app.take_request(), Some(Request::Retarget(target)) if target == names::target())
+    );
 
-    app.branch_picker = Some(BranchPicker::base(None, None, vec!["main".into()], None));
+    app.branch_picker = Some(BranchPicker::base(
+        None,
+        None,
+        vec![names::base().into()],
+        None,
+    ));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Down));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Enter));
-    assert_eq!(app.base_branch.as_deref(), Some("main"));
+    assert_eq!(app.base_branch.as_deref(), Some(names::base()));
     assert!(app.take_request().is_none());
 
-    app.branch_picker = Some(BranchPicker::base(None, None, vec!["main".into()], None));
+    app.branch_picker = Some(BranchPicker::base(
+        None,
+        None,
+        vec![names::base().into()],
+        None,
+    ));
     handle_branch_picker_key(&mut app, &client, KeyEvent::from(KeyCode::Esc));
     assert!(app.branch_picker.is_none());
-    assert_eq!(app.base_branch.as_deref(), Some("main"));
+    assert_eq!(app.base_branch.as_deref(), Some(names::base()));
 }
 
 #[test]
@@ -615,14 +628,14 @@ fn the_git_checkout_command_in_details_opens_its_prompt_prefilled() {
     let (_root_directory, root) = tree("git-checkout-prompt");
     let mut app = app(&root);
     app.enter_list();
-    app.workspace.git_repository = Some(root.join("repository"));
+    app.workspace.git_repository = Some(root.join(names::checkout()));
     app.toggle_view(View::Driva);
 
     run_list_action(&mut app, &root, &DRIVA_GIT_CHECKOUT);
 
     assert_eq!(
         app.git_repository_prompt.as_deref(),
-        Some(root.join("repository").to_string_lossy().as_ref())
+        Some(root.join(names::checkout()).to_string_lossy().as_ref())
     );
 }
 
@@ -1212,9 +1225,9 @@ fn only_a_typed_message_sent_in_a_branch_branches() {
 fn sending_from_a_chosen_base_creates_its_worktree_like_ctrl_enter() {
     let (_root_directory, root) = tree("chosen-base-send");
     let mut app = app(&root);
-    app.base_branch = Some("release".into());
+    app.base_branch = Some(names::target().into());
     app.enter_input();
-    app.composer.set("start on release".into());
+    app.composer.set(format!("start on {}", names::target()));
     let client = Client::new(root.join("missing.sock"));
     let mut live = Attachment::Detached;
 
@@ -1229,12 +1242,12 @@ fn sending_from_a_chosen_base_creates_its_worktree_like_ctrl_enter() {
     assert_eq!(
         app.take_request(),
         Some(Request::CreateWorktree {
-            message: Some("start on release".into()),
+            message: Some(format!("start on {}", names::target())),
         }),
         "plain Enter goes through the same worktree creation, and its notice"
     );
     assert_eq!(live, Attachment::Detached, "nothing launches from the box");
-    assert_eq!(app.base_branch.as_deref(), Some("release"));
+    assert_eq!(app.base_branch.as_deref(), Some(names::target()));
 }
 
 #[test]
@@ -1470,19 +1483,24 @@ fn alt_b_on_the_blank_screen_lists_base_branches() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     };
-    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "-b", names::base()]);
     git(&["commit", "-q", "--allow-empty", "-m", "start"]);
-    git(&["branch", "release"]);
+    git(&["branch", names::target()]);
     let mut app = app(&root);
     app.enter_list();
-    app.workspace_branch = Some("main".into());
+    app.workspace_branch = Some(names::base().into());
 
     run_list_action(&mut app, &root, &GLOBAL_BASE_BRANCH);
     let picker = app.branch_picker.take().expect("the picker opens");
-    assert_eq!(picker.rows[0], "Default (main (Workspace))");
+    assert_eq!(
+        picker.rows[0],
+        format!("Default ({} (Workspace))", names::base()).as_str()
+    );
     let mut branches = picker.rows[1..].to_vec();
     branches.sort();
-    assert_eq!(branches, vec!["main", "release"]);
+    let mut expected = [names::base(), names::target()];
+    expected.sort();
+    assert_eq!(branches, expected);
 
     app.session_id = "styra-7".into();
     run_list_action(&mut app, &root, &GLOBAL_BASE_BRANCH);
@@ -1548,12 +1566,12 @@ fn app_with_diffable_interaction(root: &Path) -> App {
         styra_protocol::InteractionActivity::Pending,
     );
     interaction.checkout = Some(styra_protocol::CheckoutState {
-        worktree: PathBuf::from("/state/worktrees/styra-7"),
+        worktree: PathBuf::from("/state/worktrees").join(names::linked()),
         repository: PathBuf::from("/home/me/project"),
-        branch: Some("styra/rename".into()),
+        branch: Some(names::topic().into()),
     });
     interaction.branched_from = Some(styra_protocol::BranchPoint {
-        branch: Some("main".into()),
+        branch: Some(names::base().into()),
         commit: "4bf5c35d".into(),
     });
     app.interactions.items = vec![interaction];
@@ -1562,9 +1580,9 @@ fn app_with_diffable_interaction(root: &Path) -> App {
 
 fn diffable_target() -> DiffTarget {
     DiffTarget {
-        worktree: PathBuf::from("/state/worktrees/styra-7"),
-        branch: Some("styra/rename".into()),
-        base_branch: Some("main".into()),
+        worktree: PathBuf::from("/state/worktrees").join(names::linked()),
+        branch: Some(names::topic().into()),
+        base_branch: Some(names::base().into()),
         base: "4bf5c35d".into(),
         branch_point: true,
     }
@@ -2316,9 +2334,9 @@ fn the_diff_without_a_start_commit_requests_a_snapshot_diff() {
         styra_protocol::InteractionActivity::Pending,
     );
     interaction.checkout = Some(styra_protocol::CheckoutState {
-        worktree: PathBuf::from("/home/me/project"),
-        repository: PathBuf::from("/home/me/project"),
-        branch: Some("main".into()),
+        worktree: PathBuf::from("/home/me").join(names::checkout()),
+        repository: PathBuf::from("/home/me").join(names::checkout()),
+        branch: Some(names::base().into()),
     });
     app.interactions.items = vec![interaction];
 

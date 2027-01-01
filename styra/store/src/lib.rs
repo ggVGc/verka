@@ -72,3 +72,7 @@ impl Store {
         result
     }
 }
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

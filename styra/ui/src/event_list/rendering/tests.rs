@@ -2,6 +2,7 @@ use super::*;
 use super::{format_tokens, list_offset_with_scrolloff, wrap_log_lines};
 use crate::chrome::StatusTone;
 use crate::markdown::markdown_block_lines;
+use crate::test_names as names;
 use ratatui::backend::TestBackend;
 use ratatui::style::Style;
 use ratatui::Terminal;
@@ -726,9 +727,9 @@ fn a_branch_marker_names_a_worktree_only_when_it_is_another_one() {
             .map(|span| span.content.into_owned())
             .collect::<String>()
     };
-    let elsewhere = summary(BranchDirection::To, Some("fix-retries"));
+    let elsewhere = summary(BranchDirection::To, Some(names::linked()));
     assert!(
-        elsewhere.contains("Retry backoff  ⎇ fix-retries"),
+        elsewhere.contains(&format!("Retry backoff  ⎇ {}", names::linked())),
         "{elsewhere}"
     );
     let from = summary(BranchDirection::From, Some("main checkout"));

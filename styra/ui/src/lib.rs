@@ -275,3 +275,7 @@ pub trait Ui {
 mod terminal;
 #[cfg(feature = "renderer")]
 pub use terminal::{RatatuiUi, TerminalUi, TestUi};
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

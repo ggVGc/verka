@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use ratatui::{backend::TestBackend, Terminal};
 
 fn tile(name: &'static str, status: InteractionStatus) -> OverviewTile<'static> {
@@ -178,7 +179,7 @@ fn tiles_off_the_cursor_are_faded() {
 fn tiles_say_where_each_interaction_is_and_what_it_last_said() {
     let tags = vec!["bug".to_owned()];
     let mut working = tile("repair checkout", InteractionStatus::Running { events: 1 });
-    working.branch = Some("styra/fix");
+    working.branch = Some(names::topic());
     working.tags = &tags;
     working.tail = EventListStatus::Running {
         elapsed: std::time::Duration::from_secs(134),
@@ -196,7 +197,10 @@ fn tiles_say_where_each_interaction_is_and_what_it_last_said() {
 
     assert_eq!(feedback.rows, vec![2], "{screen}");
     assert!(screen.contains("·●· repair checkout"), "{screen}");
-    assert!(screen.contains("Payments · styra/fix"), "{screen}");
+    assert!(
+        screen.contains(&format!("Payments · {}", names::topic())),
+        "{screen}"
+    );
     assert!(screen.contains("·●· working 2m14s"), "{screen}");
     assert!(
         !screen.contains("┃running"),
@@ -519,7 +523,7 @@ fn a_search_marks_matches_in_every_tile() {
     let mut fixing = tile("fix retry_backoff", InteractionStatus::Idle);
     fixing.messages = vec![agent("Moved it to src/retry.rs")];
     let mut other = tile("write the docs", InteractionStatus::Idle);
-    other.branch = Some("styra/retry-docs");
+    other.branch = Some(names::other());
     let view = OverviewView {
         tiles: vec![fixing, other],
         search: SearchView {
@@ -553,10 +557,7 @@ fn a_search_marks_matches_in_every_tile() {
     }
     assert!(marked.contains(&"retry_backoff".to_owned()), "{marked:?}");
     assert!(marked.contains(&"src/retry.rs".to_owned()), "{marked:?}");
-    assert!(
-        marked.contains(&"styra/retry-docs".to_owned()),
-        "{marked:?}"
-    );
+    assert!(marked.contains(&names::other().to_owned()), "{marked:?}");
     assert!(!marked
         .iter()
         .any(|word| word.contains("docs") && !word.contains("retry")));

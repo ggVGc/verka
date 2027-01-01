@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use crate::test_support::{draw as draw_frame, rows as buffer_rows};
 use ratatui::{backend::TestBackend, Terminal};
 
@@ -961,8 +962,8 @@ fn filtered_screen(
         measured = render(
             frame,
             &CheckoutDiffView {
-                worktree: Path::new("/state/worktrees/styra-7"),
-                branch: Some("styra/rename"),
+                worktree: Path::new(format!("/state/worktrees/{}", names::linked()).as_str()),
+                branch: Some(names::topic()),
                 base_branch,
                 base_commit: "4bf5c35d0123456789abcdef",
                 branch_point: true,
@@ -1365,7 +1366,7 @@ fn file_search_filters_names_and_the_selected_patch_together() {
 #[test]
 fn per_file_view_keeps_files_on_the_left_and_only_the_selected_patch_on_the_right() {
     let text = format!("{DIFF}diff --git a/b.txt b/b.txt\n@@ -1 +1 @@\n-old second\n+new second\n");
-    let ((output, _), viewport) = file_screen(Ok(&text), Some("main"), 0, true, 1);
+    let ((output, _), viewport) = file_screen(Ok(&text), Some(names::base()), 0, true, 1);
     let rows = output.lines().collect::<Vec<_>>();
     // The panel border, the widest row ("2 files: 2 modified  +3 -2", 26),
     // padding and tree border put the patch at column 30.
@@ -1579,17 +1580,17 @@ fn file_list_and_title_use_the_same_change_markers() {
             diff --git a/b b/b\ndeleted file mode 100644\n\
             diff --git a/old b/c\nsimilarity index 100%\nrename from old\nrename to c\n\
             diff --git a/old2 b/d\nsimilarity index 90%\nrename from old2\nrename to d\n@@ -1 +1 @@\n-old\n+new\n";
-    let ((output, _), _) = file_screen(Ok(text), Some("main"), 0, true, 0);
+    let ((output, _), _) = file_screen(Ok(text), Some(names::base()), 0, true, 0);
     for label in ["a [A]", "b [D]", "c [R]", "d [R+]"] {
         assert!(output.contains(label), "{output}");
     }
     assert!(output.contains("│ a [A]"), "{output}");
-    let ((output, _), _) = file_screen(Ok(text), Some("main"), u16::MAX, true, 3);
+    let ((output, _), _) = file_screen(Ok(text), Some(names::base()), u16::MAX, true, 3);
     assert!(output.contains("│ d [R+]"), "{output}");
     assert!(!output.contains("│ a [A]"), "{output}");
     let ((output, _), _) = filtered_screen(
         Ok(text),
-        Some("main"),
+        Some(names::base()),
         0,
         true,
         0,
@@ -1740,7 +1741,7 @@ fn file_tree_scrolls_with_five_rows_of_margin_in_both_directions() {
                 let measured = render(
                     frame,
                     &CheckoutDiffView {
-                        worktree: Path::new("/w"),
+                        worktree: Path::new(names::root()),
                         base_commit: "4bf5c35d",
                         branch_point: true,
                         diff: Ok(&text),
@@ -1933,14 +1934,15 @@ fn long_flat_paths_are_cut_from_the_left() {
 #[test]
 fn checkout_headers_describe_the_base_and_its_names() {
     let names = [
-        "main".to_owned(),
-        "styra/rename".into(),
+        names::base().to_owned(),
+        names::topic().into(),
         "tag: v1.2".into(),
-        "origin/main".into(),
+        format!("origin/{}", names::base()).into(),
     ];
+    let path = format!("/state/worktrees/{}", names::linked());
     let checkout = |base_branch| CheckoutDiffView {
-        worktree: Path::new("/state/worktrees/styra-7"),
-        branch: Some("styra/rename"),
+        worktree: Path::new(&path),
+        branch: Some(names::topic()),
         base_branch,
         base_commit: "4bf5c35d0123456789abcdef",
         branch_point: true,
@@ -1952,10 +1954,10 @@ fn checkout_headers_describe_the_base_and_its_names() {
                 "branch point",
                 80,
                 18,
-                checkout(Some("main")),
+                checkout(Some(names::base())),
                 &[
-                    "styra/rename  against  main at 4bf5c35d01 (no branch tip or tag)  (where",
-                    "/state/worktrees/styra-7",
+                    format!("{}  against  {} at 4bf5c35d01 (no branch tip or tag)  (where", names::topic(), names::base()).as_str(),
+                    path.as_str(),
                     "1 file: 1 modified  +2 -1",
                     "fn c() {}",
                 ][..],
@@ -1966,7 +1968,7 @@ fn checkout_headers_describe_the_base_and_its_names() {
                 80,
                 18,
                 checkout(None),
-                &["styra/rename  against  4bf5c35d01"][..],
+                &[format!("{}  against  4bf5c35d01", names::topic()).as_str()][..],
                 &[][..],
             ),
             (
@@ -1974,14 +1976,14 @@ fn checkout_headers_describe_the_base_and_its_names() {
                 80,
                 16,
                 CheckoutDiffView {
-                    branch: Some("main"),
+                    branch: Some(names::base()),
                     base_branch: Some("HEAD"),
                     base_commit: "4bf5c35d0123456789abcdef",
                     diff: Ok(""),
                     ..CheckoutDiffView::unread(Block::bordered())
                 },
                 &[
-                    "main  against  HEAD at 4bf5c35d01",
+                    format!("{}  against  HEAD at 4bf5c35d01", names::base()).as_str(),
                     "no changes",
                     "no branch tip or tag",
                 ][..],
@@ -1993,10 +1995,10 @@ fn checkout_headers_describe_the_base_and_its_names() {
                 16,
                 CheckoutDiffView {
                     base_names: &names,
-                    ..checkout(Some("main"))
+                    ..checkout(Some(names::base()))
                 },
                 &[
-                    "against  main at 4bf5c35d01 (branch tip: main, branch tip: styra/rename, tag: v1.2, branch tip: origin/main)  (where the branch started)",
+                    format!("against  {} at 4bf5c35d01 (branch tip: {}, branch tip: {}, tag: v1.2, branch tip: origin/{})  (where the branch started)", names::base(), names::base(), names::topic(), names::base()).as_str(),
                 ][..],
                 &[][..],
             ),
@@ -2021,7 +2023,7 @@ fn a_conversation_replaces_the_header() {
         render(
             frame,
             &CheckoutDiffView {
-                branch: Some("styra/rename"),
+                branch: Some(names::topic()),
                 base_commit: "4bf5c35d0123456789abcdef",
                 diff: Ok(DIFF),
                 conversation: Some(vec![Line::from("» rename b to c")]),
@@ -2482,7 +2484,7 @@ fn the_diff_scrolls_beneath_a_header_that_stays() {
     let long = (0..20).fold(DIFF.to_owned(), |text, n| {
         text + &format!("+fn x{n}() {{}}\n")
     });
-    let (output, limit) = screen(Ok(&long), Some("main"), u16::MAX);
+    let (output, limit) = screen(Ok(&long), Some(names::base()), u16::MAX);
     assert!(limit > 0);
     assert!(output.contains("against"), "{output}");
     assert!(output.contains("fn x19() {}"), "{output}");
@@ -2561,7 +2563,7 @@ new mode 100755
 
 #[test]
 fn no_changes_and_failures_say_so() {
-    let (empty, limit) = screen(Ok(""), Some("main"), 0);
+    let (empty, limit) = screen(Ok(""), Some(names::base()), 0);
     assert_eq!(limit, 0);
     assert!(
         empty.contains("no changes since the branch was made"),
@@ -2569,7 +2571,7 @@ fn no_changes_and_failures_say_so() {
     );
     assert!(empty.contains("0 files changed"), "{empty}");
 
-    let (failed, _) = screen(Err("git diff failed: bad revision"), Some("main"), 0);
+    let (failed, _) = screen(Err("git diff failed: bad revision"), Some(names::base()), 0);
     assert!(failed.contains("git diff failed: bad revision"), "{failed}");
     assert!(!failed.contains("0 files"), "{failed}");
 }

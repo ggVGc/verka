@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 fn workspace() -> Placeholders {
     Placeholders::default().with(Some(Path::new("/home/me/proj")), WORKSPACE)
@@ -21,14 +22,20 @@ fn only_whole_paths_are_replaced() {
 fn a_worktree_is_named_under_its_own_placeholder() {
     let both = workspace().with(Some(Path::new("/store/workspaces/w1/worktrees")), WORKTREES);
     assert_eq!(
-        both.apply("/store/workspaces/w1/worktrees/fix-retries/src · linked from /home/me/proj"),
-        "<wt>/fix-retries/src · linked from <ws>"
+        both.apply(&format!(
+            "/store/workspaces/w1/worktrees/{}/src · linked from /home/me/proj",
+            names::linked()
+        )),
+        format!("<wt>/{}/src · linked from <ws>", names::linked()).as_str()
     );
 }
 
 #[test]
 fn the_more_specific_of_two_nested_prefixes_wins() {
     let nested = workspace().with(Some(Path::new("/home/me/proj/.worktrees")), WORKTREES);
-    assert_eq!(nested.apply("/home/me/proj/.worktrees/a"), "<wt>/a");
+    assert_eq!(
+        nested.apply(&format!("/home/me/proj/.worktrees/{}", names::linked())),
+        format!("<wt>/{}", names::linked()).as_str()
+    );
     assert_eq!(nested.apply("/home/me/proj/src"), "<ws>/src");
 }

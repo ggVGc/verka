@@ -1,11 +1,12 @@
 use super::*;
+use crate::test_names as names;
 
 /// Coming back to the same comparison keeps the view where it was left;
 /// another comparison starts over.
 #[test]
 fn reopening_the_same_comparison_keeps_the_place() {
     let target = |base: &str| DiffTarget {
-        worktree: std::env::temp_dir().join("styra-reopen-no-such-checkout"),
+        worktree: std::env::temp_dir().join(names::missing()),
         branch: None,
         base_branch: None,
         base: base.into(),

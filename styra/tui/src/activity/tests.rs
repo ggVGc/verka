@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 fn in_status(status: Status) -> Activity {
     Activity {
@@ -307,7 +308,7 @@ fn an_integrated_interaction_reads_as_integrated() {
         Some(InteractionActivityReason::Paused),
     );
     interaction.integration = Some(Integration {
-        branch: Some("main".into()),
+        branch: Some(names::base().into()),
         commit: "0123456789abcdef".into(),
     });
     assert_eq!(
@@ -317,7 +318,7 @@ fn an_integrated_interaction_reads_as_integrated() {
     interaction.completed = CompletionState::Sealed;
     assert_eq!(
         Status::reported(&interaction).label(),
-        "integrated into main · 0123456"
+        format!("integrated into {} · 0123456", names::base()).as_str()
     );
 }
 

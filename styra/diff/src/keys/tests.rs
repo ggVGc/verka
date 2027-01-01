@@ -1,9 +1,10 @@
 use super::*;
 use crate::state::DiffTarget;
+use crate::test_names as names;
 
 fn diff() -> CheckoutDiff {
     let mut diff = CheckoutDiff::read(DiffTarget {
-        worktree: std::env::temp_dir().join("styra-diff-keys-no-such-repository"),
+        worktree: std::env::temp_dir().join(names::missing()),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),

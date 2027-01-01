@@ -96,3 +96,7 @@ pub mod server;
 pub mod tooling;
 pub mod user_config;
 pub mod worktree;
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

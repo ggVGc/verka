@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use std::path::PathBuf;
 
 fn session(
@@ -24,8 +25,8 @@ fn worktrees() -> Vec<WorktreeSummary> {
     vec![
         WorktreeSummary {
             workspace_id: "w-1".into(),
-            worktree: Some(PathBuf::from("/state/worktrees/fix-flaky-test-s-1")),
-            branch: Some("styra/fix-flaky-test-s-1".into()),
+            worktree: Some(PathBuf::from("/state/worktrees").join(names::linked())),
+            branch: Some(names::topic().into()),
             exists: true,
             sessions: vec![
                 session("s-2", None, CompletionState::Completed, false),
@@ -40,13 +41,13 @@ fn worktrees() -> Vec<WorktreeSummary> {
         WorktreeSummary {
             workspace_id: "w-1".into(),
             worktree: None,
-            branch: Some("styra/tidy-up-s-3".into()),
+            branch: Some(names::other().into()),
             exists: false,
             sessions: vec![session("s-3", None, CompletionState::Sealed, false)],
         },
         WorktreeSummary {
             workspace_id: "w-1".into(),
-            worktree: Some(PathBuf::from("/state/worktrees/stray")),
+            worktree: Some(PathBuf::from("/state/worktrees").join(names::separate())),
             branch: None,
             exists: true,
             sessions: Vec::new(),
@@ -83,17 +84,14 @@ fn every_session_in_a_worktree_is_a_row_under_the_worktrees_name() {
             },
         ]
     );
-    let width = "styra/tidy-up-s-3 (branch only)".len();
+    let width = format!("{} (branch only)", names::other()).len();
     assert_eq!(
         text,
         vec![
-            format!("{:<width$}  s-2 · completed", "fix-flaky-test-s-1"),
-            format!(
-                "{:<width$}  fix the flaky test · live",
-                "fix-flaky-test-s-1"
-            ),
-            "styra/tidy-up-s-3 (branch only)  s-3 · sealed".to_owned(),
-            format!("{:<width$}  no session records it", "stray"),
+            format!("{:<width$}  s-2 · completed", names::linked()),
+            format!("{:<width$}  fix the flaky test · live", names::linked()),
+            format!("{} (branch only)  s-3 · sealed", names::other()),
+            format!("{:<width$}  no session records it", names::separate()),
         ]
     );
 }
@@ -137,8 +135,8 @@ fn the_detail_names_the_path_branch_and_session() {
     assert_eq!(
         shared,
         vec![
-            ("worktree", "/state/worktrees/fix-flaky-test-s-1".to_owned()),
-            ("branch", "styra/fix-flaky-test-s-1".to_owned()),
+            ("worktree", format!("/state/worktrees/{}", names::linked())),
+            ("branch", names::topic().to_owned()),
             ("Workspace", "w-1".to_owned()),
             ("session", "fix the flaky test · s-1 · live".to_owned()),
             ("shared", "2 sessions work in this checkout".to_owned()),
@@ -152,10 +150,7 @@ fn the_detail_names_the_path_branch_and_session() {
             ..workspace("w-1")
         }],
     );
-    assert_eq!(
-        parked[0],
-        ("worktree", "<wt>/fix-flaky-test-s-1".to_owned())
-    );
+    assert_eq!(parked[0], ("worktree", format!("<wt>/{}", names::linked())));
     assert_eq!(
         parked[1],
         ("worktrees", "/state/worktrees (<wt>)".to_owned())

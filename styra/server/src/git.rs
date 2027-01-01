@@ -798,19 +798,23 @@ impl FakeGit {
             root: root.clone(),
             common_dir: common_dir.clone(),
         };
+        #[cfg(test)]
+        let initial_branch = crate::test_names::base();
+        #[cfg(not(test))]
+        let initial_branch = "main";
         self.checkouts.lock().unwrap().push(Checkout {
             root,
             directories: Directories {
                 git_dir: common_dir.clone(),
                 common_dir,
             },
-            branch: Some("main".to_owned()),
+            branch: Some(initial_branch.to_owned()),
         });
         let initial = self.next_commit();
         self.branches
             .lock()
             .unwrap()
-            .insert("main".to_owned(), initial);
+            .insert(initial_branch.to_owned(), initial);
         repository
     }
 
@@ -1383,7 +1387,7 @@ pub(crate) mod fixture {
     /// Create an empty repository in `directory`, which must exist.
     pub fn init(directory: &Path) {
         Invocation::new(directory, "initialise a test repository")
-            .args(["init", "--quiet"])
+            .args(["init", "--quiet", "-b", crate::test_names::base()])
             .succeed()
             .unwrap();
     }

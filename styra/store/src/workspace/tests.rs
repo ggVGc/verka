@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 fn temp_dir(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("styra-workspace-{tag}-{}", new_id(now_ms())));
@@ -17,7 +18,9 @@ fn deletion_hides_and_blocks_a_workspace_until_restored_without_removing_files()
     let session = workspace.path.join("sessions/session-1");
     std::fs::create_dir_all(&session).unwrap();
     std::fs::write(session.join("journal.jsonl"), "preserved history").unwrap();
-    let worktrees = workspace.path.join("worktrees/checkout-1");
+    let worktrees = workspace
+        .path
+        .join(format!("worktrees/{}", names::linked()));
     std::fs::create_dir_all(&worktrees).unwrap();
     std::fs::write(worktrees.join("uncommitted"), "preserved changes").unwrap();
     storage

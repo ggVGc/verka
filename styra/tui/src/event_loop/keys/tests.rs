@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 #[test]
 fn message_paste_follows_editor_focus_and_modal_ownership() {
@@ -13,7 +14,7 @@ fn message_paste_follows_editor_focus_and_modal_ownership() {
     app.rename_prompt = None;
     app.branch_picker = Some(crate::branch_picker::BranchPicker::retarget(
         &[],
-        vec!["main".into()],
+        vec![names::base().into()],
         None,
     ));
     assert!(!message_paste_active(&app));

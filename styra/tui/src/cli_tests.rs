@@ -1,5 +1,6 @@
 use super::*;
 use crate::keybindings::{self as keys, press};
+use crate::test_names as names;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use styra_protocol::agent::Selection;
 
@@ -102,7 +103,8 @@ fn new_session_uses_the_workspace_of_the_interaction_being_viewed() {
 #[test]
 fn new_sessions_share_the_checkout_then_return_to_the_root_from_a_blank_screen() {
     let viewed = workspace("viewed", "/work/viewed");
-    let checkout = Path::new("/state/worktrees/viewed/rename-the-picker-styra-7");
+    let path = Path::new("/state/worktrees/viewed").join(names::linked());
+    let checkout = path.as_path();
     let selection = Selection::parse("codex:gpt-5.6-sol/high").unwrap();
     let mut app = App::pending(selection);
     app.workspace.id = Some(viewed.id.clone());
@@ -135,7 +137,7 @@ fn a_new_session_landing_in_another_workspace_does_not_inherit_the_checkout() {
     app.workspace.id = Some("since-removed".into());
     app.session_id = "source-session".into();
     app.workspace
-        .enter(PathBuf::from("/state/worktrees/since-removed/styra-3"));
+        .enter(PathBuf::from("/state/worktrees/since-removed").join(names::separate()));
 
     let landed_in = workspace_for_new_session(&app, &active, std::slice::from_ref(&active));
     let pending = pending_app_from_session(&app, &landed_in);

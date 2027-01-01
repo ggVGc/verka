@@ -940,3 +940,7 @@ mod cli_tests;
 
 #[cfg(test)]
 mod test_ui;
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

@@ -33,3 +33,7 @@ pub use state::{CheckoutDiff, Commits, DiffPlace, DiffTarget, PreviewFile, Sourc
 #[cfg(feature = "renderer")]
 pub use view::render;
 pub use view::{CheckoutDiffFeedback, CheckoutDiffView, FilePreview, Tint};
+
+#[cfg(test)]
+#[path = "../../test_names.rs"]
+mod test_names;

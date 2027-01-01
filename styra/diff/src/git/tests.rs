@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use crate::test_support::{git, repository};
 
 #[cfg(feature = "renderer")]
@@ -8,7 +9,7 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
     use crossterm::event::{KeyCode, KeyEvent};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["init", "-q", "-b", names::base()]);
     std::fs::write(root.join("base.txt"), "base\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "base"]);
@@ -114,17 +115,17 @@ fn commit_browser_previews_each_patch_and_restores_all_changes() {
 fn commit_browser_includes_side_branch_commits_and_merge_patch() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["init", "-q", "-b", names::base()]);
     git(root, &["commit", "-q", "--allow-empty", "-m", "base"]);
     let base = git(root, &["rev-parse", "HEAD"]);
-    git(root, &["checkout", "-qb", "side"]);
+    git(root, &["checkout", "-qb", names::other()]);
     std::fs::write(root.join("side.txt"), "side\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "side commit"]);
-    git(root, &["checkout", "-q", "main"]);
+    git(root, &["checkout", "-q", names::base()]);
     git(
         root,
-        &["merge", "-q", "--no-ff", "-m", "merge side", "side"],
+        &["merge", "-q", "--no-ff", "-m", "merge side", names::other()],
     );
     let commits = commits_between(root, &base);
     assert_eq!(
@@ -198,23 +199,23 @@ fn a_base_is_measured_from_where_the_branch_left_it() {
     git(&root, &["add", "."]);
     git(&root, &["commit", "-q", "-m", "start"]);
     let start = git(&root, &["rev-parse", "HEAD"]);
-    git(&root, &["checkout", "-q", "-b", "feature"]);
+    git(&root, &["checkout", "-q", "-b", names::topic()]);
     std::fs::write(root.join("a.txt"), "one\nfeature\n").unwrap();
     git(&root, &["commit", "-q", "-am", "feature"]);
-    git(&root, &["checkout", "-q", "main"]);
+    git(&root, &["checkout", "-q", names::base()]);
     std::fs::write(root.join("b.txt"), "main moved on\n").unwrap();
     git(&root, &["add", "."]);
     git(&root, &["commit", "-q", "-m", "main"]);
-    git(&root, &["checkout", "-q", "feature"]);
+    git(&root, &["checkout", "-q", names::topic()]);
     let toplevel = git(&root, &["rev-parse", "--show-toplevel"]);
 
-    let since_main = target(&root.join("."), Some("main")).unwrap();
+    let since_main = target(&root.join("."), Some(names::base())).unwrap();
     assert_eq!(
         since_main,
         DiffTarget {
             worktree: toplevel.into(),
-            branch: Some("feature".into()),
-            base_branch: Some("main".into()),
+            branch: Some(names::topic().into()),
+            base_branch: Some(names::base().into()),
             base: start,
             branch_point: true,
         }
@@ -228,7 +229,7 @@ fn a_base_is_measured_from_where_the_branch_left_it() {
     assert_eq!(head.base_branch.as_deref(), Some("HEAD"));
     assert!(!head.branch_point);
 
-    assert!(target(&root, Some("no-such-branch"))
+    assert!(target(&root, Some(names::missing()))
         .unwrap_err()
         .starts_with("git merge-base failed"));
 }
@@ -280,14 +281,21 @@ fn the_names_at_a_commit_are_its_branches_and_tags() {
     let start = git(&root, &["rev-parse", "HEAD"]);
     git(&root, &["tag", "v1"]);
     git(&root, &["tag", "-a", "-m", "annotated", "v1-annotated"]);
-    git(&root, &["branch", "release"]);
-    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&root, &["branch", names::target()]);
+    git(
+        &root,
+        &[
+            "update-ref",
+            format!("refs/remotes/origin/{}", names::base()).as_str(),
+            "HEAD",
+        ],
+    );
     git(
         &root,
         &[
             "symbolic-ref",
             "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/main",
+            format!("refs/remotes/origin/{}", names::base()).as_str(),
         ],
     );
     git(&root, &["commit", "-q", "--allow-empty", "-m", "later"]);
@@ -295,17 +303,22 @@ fn the_names_at_a_commit_are_its_branches_and_tags() {
 
     assert_eq!(
         names_at(&root, &start),
-        ["release", "origin/main", "tag: v1", "tag: v1-annotated"]
+        [
+            names::target(),
+            format!("origin/{}", names::base()).as_str(),
+            "tag: v1",
+            "tag: v1-annotated"
+        ]
     );
-    assert_eq!(names_at(&root, "HEAD"), ["main", "tag: v2"]);
+    assert_eq!(names_at(&root, "HEAD"), [names::base(), "tag: v2"]);
     let tree = git(&root, &["rev-parse", "HEAD^{tree}"]);
     // Both commits are empty, so both generations have the same tree.
     assert_eq!(
         names_at(&root, &tree),
         [
-            "main",
-            "release",
-            "origin/main",
+            names::base(),
+            names::target(),
+            format!("origin/{}", names::base()).as_str(),
             "tag: v1",
             "tag: v1-annotated",
             "tag: v2"
@@ -334,18 +347,21 @@ fn branches_are_listed_newest_commit_first() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     };
-    git(&["init", "-q", "-b", "main"], "2026-01-01T00:00:00");
+    git(&["init", "-q", "-b", names::base()], "2026-01-01T00:00:00");
     git(
         &["commit", "-q", "--allow-empty", "-m", "a"],
         "2026-01-01T00:00:00",
     );
-    git(&["switch", "-q", "-c", "newer"], "2026-01-01T00:00:00");
+    git(
+        &["switch", "-q", "-c", names::current()],
+        "2026-01-01T00:00:00",
+    );
     git(
         &["commit", "-q", "--allow-empty", "-m", "b"],
         "2026-03-01T00:00:00",
     );
     git(
-        &["switch", "-q", "-c", "middle", "main"],
+        &["switch", "-q", "-c", names::previous(), names::base()],
         "2026-01-01T00:00:00",
     );
     git(
@@ -353,7 +369,10 @@ fn branches_are_listed_newest_commit_first() {
         "2026-02-01T00:00:00",
     );
 
-    assert_eq!(branches(root).unwrap(), vec!["newer", "middle", "main"]);
+    assert_eq!(
+        branches(root).unwrap(),
+        vec![names::current(), names::previous(), names::base()]
+    );
     assert!(branches(&root.join("no-such-directory")).is_err());
-    assert_eq!(branch(root).as_deref(), Some("middle"));
+    assert_eq!(branch(root).as_deref(), Some(names::previous()));
 }

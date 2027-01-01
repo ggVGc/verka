@@ -1,9 +1,11 @@
+#[path = "../../test_names.rs"]
+mod names;
 use super::*;
 use styra_diff::DiffTarget;
 
 fn diff() -> CheckoutDiff {
     let mut diff = CheckoutDiff::read(DiffTarget {
-        worktree: std::env::temp_dir().join("styra-diff-no-such-repository"),
+        worktree: std::env::temp_dir().join(names::missing()),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),
@@ -99,12 +101,12 @@ fn outside_a_repository_there_is_nothing_to_show() {
 fn the_command_line_parses() {
     use clap::CommandFactory;
     Cli::command().debug_assert();
-    let cli = Cli::parse_from(["styra-diff", "-C", "/repo", "main"]);
-    assert_eq!(cli.base.as_deref(), Some("main"));
+    let cli = Cli::parse_from(["styra-diff", "-C", "/repo", names::base()]);
+    assert_eq!(cli.base.as_deref(), Some(names::base()));
     assert_eq!(cli.directory, PathBuf::from("/repo"));
     let cli = Cli::parse_from(["styra-diff", "-p", "-"]);
     assert_eq!(cli.patch, Some(PathBuf::from("-")));
-    assert!(Cli::try_parse_from(["styra-diff", "-p", "-", "main"]).is_err());
+    assert!(Cli::try_parse_from(["styra-diff", "-p", "-", names::base()]).is_err());
 }
 
 /// A patch file is shown as given, with its files opened from where it

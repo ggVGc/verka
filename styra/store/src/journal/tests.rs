@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use std::fs::OpenOptions;
 
 #[test]
@@ -188,6 +189,7 @@ fn agent_lines_are_stored_verbatim() {
 #[test]
 fn the_last_directory_the_agent_reported_is_the_one_read_back() {
     let dir = temp_dir("reported-cwd");
+    let worktree = format!("/workspace/.worktrees/{}", names::linked());
     let storage = Store::filesystem(&dir);
     {
         let mut journal = storage.create_journal(&dir).unwrap();
@@ -197,7 +199,7 @@ fn the_last_directory_the_agent_reported_is_the_one_read_back() {
         journal.record_user_message("make a worktree").unwrap();
         journal
             .record_agent_line(
-                r#"{"type":"system","subtype":"init","cwd":"/workspace/.worktrees/audio"}"#,
+                &serde_json::json!({"type":"system","subtype":"init","cwd":worktree}).to_string(),
             )
             .unwrap();
         // A later line that names no directory leaves the answer alone.
@@ -210,7 +212,7 @@ fn the_last_directory_the_agent_reported_is_the_one_read_back() {
         storage
             .last_reported_cwd(&dir, Protocol::ClaudeJsonl)
             .unwrap(),
-        Some("/workspace/.worktrees/audio".to_owned())
+        Some(worktree)
     );
 }
 
@@ -222,6 +224,7 @@ fn the_last_directory_the_agent_reported_is_the_one_read_back() {
 #[test]
 fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn() {
     let dir = temp_dir("reported-cwd-mid-turn");
+    let worktree = format!("/workspace/.worktrees/{}", names::linked());
     let storage = Store::filesystem(&dir);
     {
         let mut journal = storage.create_journal(&dir).unwrap();
@@ -231,7 +234,7 @@ fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn()
         journal.record_user_message("enter the worktree").unwrap();
         journal
                 .record_agent_line(
-                    r#"{"type":"assistant","message":{"role":"assistant"},"wire_ingest_context":{"toolu_1":{"cwd":"/workspace/.worktrees/audio"}}}"#,
+                    &serde_json::json!({"type":"assistant","message":{"role":"assistant"},"wire_ingest_context":{"toolu_1":{"cwd":worktree}}}).to_string(),
                 )
                 .unwrap();
     }
@@ -240,7 +243,7 @@ fn a_directory_entered_mid_turn_is_read_back_without_waiting_for_the_next_turn()
         storage
             .last_reported_cwd(&dir, Protocol::ClaudeJsonl)
             .unwrap(),
-        Some("/workspace/.worktrees/audio".to_owned())
+        Some(worktree)
     );
 }
 
@@ -768,7 +771,7 @@ fn snapshots_are_stored_with_the_session_and_appended_in_order() {
                 moment: SnapshotMoment::BeforeMessage,
                 turn: Some(1),
                 checkout: fixture.host.clone(),
-                branch: Some("main".into()),
+                branch: Some(names::base().into()),
                 commit: Some("abc".into()),
                 diff: None,
             },

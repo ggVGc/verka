@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
 
 fn chrome(workspace: Option<&str>) -> PanelChrome {
@@ -81,13 +82,18 @@ fn a_worktree_is_named_with_its_branch_and_target() {
     let area = Rect::new(0, 0, 80, 3);
     let mut buffer = Buffer::empty(area);
     let mut chrome = chrome(Some("payments"));
-    chrome.worktree = Some("fix-retries".into());
-    chrome.branch = Some("styra/fix-retries".into());
-    chrome.into = Some("main".into());
+    chrome.worktree = Some(names::linked().into());
+    chrome.branch = Some(names::topic().into());
+    chrome.into = Some(names::base().into());
     focused_interaction_block(&chrome).render(area, &mut buffer);
     let top: String = (0..area.width).map(|x| buffer[(x, 0)].symbol()).collect();
     assert!(
-        top.starts_with("┏ payments · [fix-retries] styra/fix-retries → main ━"),
+        top.starts_with(&format!(
+            "┏ payments · [{}] {} → {} ━",
+            names::linked(),
+            names::topic(),
+            names::base()
+        )),
         "{top}"
     );
     assert_eq!(buffer[(13, 0)].fg, theme::DIRECTORY_NAME);

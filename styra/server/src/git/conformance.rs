@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 #[test]
 #[ignore = "requires a real git binary"]
@@ -8,8 +9,10 @@ fn real_git_refuses_an_ambiguous_branch_worktree() {
         return;
     }
     let base = tempfile::tempdir().unwrap();
-    let root = base.path().join("checkout");
-    let linked = base.path().join("linked checkout");
+    let root = base.path().join(names::checkout());
+    let linked = base
+        .path()
+        .join(format!("{} {}", names::linked(), names::checkout()));
     std::fs::create_dir_all(&root).unwrap();
     fixture::init(&root);
     fixture::commit_empty(&root, "root");
@@ -19,7 +22,10 @@ fn real_git_refuses_an_ambiguous_branch_worktree() {
         SystemGit.branch_worktree(&root, &branch).unwrap(),
         Some(root.clone())
     );
-    assert_eq!(SystemGit.branch_worktree(&root, "missing").unwrap(), None);
+    assert_eq!(
+        SystemGit.branch_worktree(&root, names::missing()).unwrap(),
+        None
+    );
     Invocation::new(&root, "force a duplicate branch checkout")
         .args(["worktree", "add", "--force"])
         .arg(&linked)
@@ -293,20 +299,20 @@ fn real_git_keeps_the_branch_when_the_worktree_goes_as_the_fake_does() {
         return;
     }
     let base = temporary_directory("conformance-remove");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     std::fs::create_dir_all(&checkout).unwrap();
     fixture::init(&checkout);
     fixture::commit_empty(&checkout, "initial");
-    let real_linked = base.join("real");
+    let real_linked = base.join(names::linked());
     SystemGit
-        .create_worktree(&checkout, "styra/removed", &real_linked)
+        .create_worktree(&checkout, names::topic(), &real_linked)
         .unwrap();
 
     let fake = FakeGit::new();
-    let fake_checkout = base.join("fake-checkout");
+    let fake_checkout = base.join(names::separate());
     fake.init(&fake_checkout);
-    let fake_linked = base.join("fake");
-    fake.create_worktree(&fake_checkout, "styra/removed", &fake_linked)
+    let fake_linked = base.join(names::shared());
+    fake.create_worktree(&fake_checkout, names::topic(), &fake_linked)
         .unwrap();
 
     SystemGit.remove_worktree(&checkout, &real_linked).unwrap();
@@ -317,32 +323,32 @@ fn real_git_keeps_the_branch_when_the_worktree_goes_as_the_fake_does() {
     assert!(!fake_linked.exists());
     // The branch is not.
     let listed = Invocation::new(&checkout, "list the branches")
-        .args(["branch", "--list", "styra/removed"])
+        .args(["branch", "--list", names::topic()])
         .output()
         .unwrap();
     assert!(!listed.is_empty(), "the branch went with the worktree");
-    assert!(fake.has_branch("styra/removed"));
+    assert!(fake.has_branch(names::topic()));
     // And creating it again is refused in both, because it is still there.
     assert!(SystemGit
-        .create_worktree(&checkout, "styra/removed", &real_linked)
+        .create_worktree(&checkout, names::topic(), &real_linked)
         .is_err());
     assert!(fake
-        .create_worktree(&fake_checkout, "styra/removed", &fake_linked)
+        .create_worktree(&fake_checkout, names::topic(), &fake_linked)
         .is_err());
     // Checking it out again is how a cleaned-up Session comes back, and
     // the work it committed comes back with it.
     SystemGit
-        .add_worktree(&checkout, "styra/removed", &real_linked)
+        .add_worktree(&checkout, names::topic(), &real_linked)
         .unwrap();
-    fake.add_worktree(&fake_checkout, "styra/removed", &fake_linked)
+    fake.add_worktree(&fake_checkout, names::topic(), &fake_linked)
         .unwrap();
     assert_eq!(
         SystemGit.current_branch(&real_linked).unwrap().as_deref(),
-        Some("styra/removed")
+        Some(names::topic())
     );
     assert_eq!(
         fake.current_branch(&fake_linked).unwrap().as_deref(),
-        Some("styra/removed")
+        Some(names::topic())
     );
 
     std::fs::remove_dir_all(base).unwrap();
@@ -358,21 +364,21 @@ fn real_git_refuses_to_remove_a_dirty_worktree_as_the_fake_does() {
         return;
     }
     let base = temporary_directory("conformance-remove-dirty");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     std::fs::create_dir_all(&checkout).unwrap();
     fixture::init(&checkout);
     fixture::commit_empty(&checkout, "initial");
-    let real_linked = base.join("real");
+    let real_linked = base.join(names::linked());
     SystemGit
-        .create_worktree(&checkout, "styra/dirty", &real_linked)
+        .create_worktree(&checkout, names::topic(), &real_linked)
         .unwrap();
     std::fs::write(real_linked.join("left-behind.txt"), "half-done").unwrap();
 
     let fake = FakeGit::new();
-    let fake_checkout = base.join("fake-checkout");
+    let fake_checkout = base.join(names::separate());
     fake.init(&fake_checkout);
-    let fake_linked = base.join("fake");
-    fake.create_worktree(&fake_checkout, "styra/dirty", &fake_linked)
+    let fake_linked = base.join(names::shared());
+    fake.create_worktree(&fake_checkout, names::topic(), &fake_linked)
         .unwrap();
     fake.set_uncommitted_changes(&fake_linked, true);
 
@@ -394,7 +400,7 @@ fn real_git_resolves_commits_as_the_fake_does() {
         return;
     }
     let base = temporary_directory("conformance-commit");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     std::fs::create_dir_all(&checkout).unwrap();
     fixture::init(&checkout);
     assert_eq!(SystemGit.commit(&checkout, "HEAD").unwrap(), None);
@@ -406,25 +412,25 @@ fn real_git_resolves_commits_as_the_fake_does() {
         SystemGit.commit(&checkout, &branch).unwrap(),
         Some(head.clone())
     );
-    assert_eq!(SystemGit.commit(&checkout, "no-such-branch").unwrap(), None);
-    let real_linked = base.join("real");
+    assert_eq!(SystemGit.commit(&checkout, names::missing()).unwrap(), None);
+    let real_linked = base.join(names::linked());
     SystemGit
-        .fork_worktree(&checkout, "styra/pinned", &real_linked, &head)
+        .fork_worktree(&checkout, names::topic(), &real_linked, &head)
         .unwrap();
     assert_eq!(SystemGit.commit(&real_linked, "HEAD").unwrap(), Some(head));
 
     let fake = FakeGit::new();
-    let fake_checkout = base.join("fake-checkout");
+    let fake_checkout = base.join(names::separate());
     fake.init(&fake_checkout);
     let fake_head = fake.commit(&fake_checkout, "HEAD").unwrap().unwrap();
     assert_eq!(fake_head.len(), 40);
     assert_eq!(
-        fake.commit(&fake_checkout, "main").unwrap(),
+        fake.commit(&fake_checkout, names::base()).unwrap(),
         Some(fake_head.clone())
     );
-    assert_eq!(fake.commit(&fake_checkout, "no-such-branch").unwrap(), None);
-    let fake_linked = base.join("fake");
-    fake.fork_worktree(&fake_checkout, "styra/pinned", &fake_linked, &fake_head)
+    assert_eq!(fake.commit(&fake_checkout, names::missing()).unwrap(), None);
+    let fake_linked = base.join(names::shared());
+    fake.fork_worktree(&fake_checkout, names::topic(), &fake_linked, &fake_head)
         .unwrap();
     assert_eq!(fake.commit(&fake_linked, "HEAD").unwrap(), Some(fake_head));
 
@@ -443,20 +449,20 @@ fn real_git_lays_a_worktree_out_the_way_the_fake_does() {
         return;
     }
     let base = temporary_directory("conformance-worktree");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     std::fs::create_dir_all(&checkout).unwrap();
     fixture::init(&checkout);
     fixture::commit_empty(&checkout, "initial");
-    let real_linked = base.join("real");
+    let real_linked = base.join(names::linked());
     SystemGit
-        .create_worktree(&checkout, "styra/conformance", &real_linked)
+        .create_worktree(&checkout, names::topic(), &real_linked)
         .unwrap();
 
     let fake = FakeGit::new();
-    let fake_checkout = base.join("fake-checkout");
+    let fake_checkout = base.join(names::separate());
     fake.init(&fake_checkout);
-    let fake_linked = base.join("fake");
-    fake.create_worktree(&fake_checkout, "styra/conformance", &fake_linked)
+    let fake_linked = base.join(names::shared());
+    fake.create_worktree(&fake_checkout, names::topic(), &fake_linked)
         .unwrap();
 
     // A pointer file, not a directory, in both.
@@ -480,11 +486,11 @@ fn real_git_lays_a_worktree_out_the_way_the_fake_does() {
     // The branch reads back in both.
     assert_eq!(
         SystemGit.current_branch(&real_linked).unwrap().as_deref(),
-        Some("styra/conformance")
+        Some(names::topic())
     );
     assert_eq!(
         fake.current_branch(&fake_linked).unwrap().as_deref(),
-        Some("styra/conformance")
+        Some(names::topic())
     );
 
     std::fs::remove_dir_all(base).unwrap();
@@ -500,12 +506,12 @@ fn both_implementations_derive_the_same_shape_of_mount_set() {
         return;
     }
     let base = temporary_directory("conformance-mounts");
-    let checkout = base.join("checkout");
+    let checkout = base.join(names::checkout());
     std::fs::create_dir_all(&checkout).unwrap();
     fixture::init(&checkout);
 
     let fake = FakeGit::new();
-    let fake_checkout = base.join("fake-checkout");
+    let fake_checkout = base.join(names::separate());
     fake.init(&fake_checkout);
 
     let shape = |mounts: Vec<MountSpec>, root: &Path| {

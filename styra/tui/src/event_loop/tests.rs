@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 use std::thread;
 use std::time::Duration;
@@ -473,7 +474,7 @@ fn run_over_diff(keys: &str, server: std::sync::Arc<Unreachable>) -> Result<RunO
     app.enter_list();
     app.diff_preview = true;
     let mut diff = styra_diff::CheckoutDiff::read(styra_diff::DiffTarget {
-        worktree: std::env::temp_dir().join("styra-event-loop-no-such-checkout"),
+        worktree: std::env::temp_dir().join(names::missing()),
         branch: None,
         base_branch: None,
         base: "4bf5c35d".into(),
@@ -551,11 +552,11 @@ fn a_new_interaction_diffs_its_checkout_against_a_chosen_branch() {
             .unwrap();
         assert!(status.success(), "git {args:?}");
     };
-    git(&["init", "--quiet", "--initial-branch=main"]);
+    git(&["init", "--quiet", "-b", names::base()]);
     std::fs::write(checkout.path().join("a.txt"), "a\n").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "--quiet", "-m", "first"]);
-    git(&["switch", "--quiet", "-c", "topic"]);
+    git(&["switch", "--quiet", "-c", names::topic()]);
     std::fs::write(checkout.path().join("b.txt"), "b\n").unwrap();
     git(&["add", "b.txt"]);
     git(&["commit", "--quiet", "-m", "second"]);
@@ -592,16 +593,21 @@ fn a_new_interaction_diffs_its_checkout_against_a_chosen_branch() {
     let picker = event_loop.app.branch_picker.as_ref().unwrap();
     let mut branches = picker.rows[1..].to_vec();
     branches.sort();
-    assert_eq!(branches, ["main", "topic"]);
+    let mut expected = [names::base(), names::topic()];
+    expected.sort();
+    assert_eq!(branches, expected);
     assert!(!event_loop.app.diff_visible());
-    for key in "main".chars() {
+    for key in names::base().chars() {
         press(&mut event_loop, KeyCode::Char(key));
     }
     press(&mut event_loop, KeyCode::Enter);
     assert!(event_loop.app.branch_picker.is_none());
     assert!(event_loop.app.diff_focused());
     let diff = event_loop.app.checkout_diff.as_ref().unwrap();
-    assert_eq!(diff.target().unwrap().base_branch.as_deref(), Some("main"));
+    assert_eq!(
+        diff.target().unwrap().base_branch.as_deref(),
+        Some(names::base())
+    );
     let text = diff.diff.as_ref().unwrap();
     assert!(
         text.contains("b/b.txt") && text.contains("b/c.txt"),

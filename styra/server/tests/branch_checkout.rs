@@ -6,6 +6,9 @@
 //! own `HOME` — a branch copies the provider's native transcript, and that
 //! lives under the operator's home directory.
 
+#[path = "../../test_names.rs"]
+mod names;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use styra_store::Store;
@@ -57,11 +60,11 @@ fn scratch() -> PathBuf {
     root
 }
 
-/// A repository with one commit on `main`, which is what a worktree can be
+/// A repository with one commit on the initial branch, which is what a worktree can be
 /// added from.
 fn repository(host: &Path) {
     std::fs::create_dir_all(host).unwrap();
-    git(host, &["init", "--initial-branch=main"]);
+    git(host, &["init", "-b", names::base()]);
     git(host, &["config", "user.email", "test@example.invalid"]);
     git(host, &["config", "user.name", "Test"]);
     std::fs::write(host.join("README.md"), "project\n").unwrap();
@@ -73,7 +76,7 @@ fn repository(host: &Path) {
 fn branching_sessions_can_fork_or_share_the_source_checkout() {
     let root = scratch();
     let home = root.join("home");
-    let host = root.join("project");
+    let host = root.join(names::checkout());
     repository(&host);
     let store = styra_server::paths::default_store().unwrap();
     let storage = Store::filesystem(&store);
@@ -115,17 +118,17 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
 
     // The checkout the source works in, written the way a `W` press writes it:
     // a topic in front of the Session id, on a branch of the same name. Its own
-    // commit is what tells a fork of this branch apart from a fork of `main`.
+    // commit is what tells a fork of this branch apart from a fork of the initial branch.
     let worktrees = storage.worktrees_dir(&workspace.id);
     std::fs::create_dir_all(&worktrees).unwrap();
-    let source_checkout = worktrees.join(format!("teach-the-picker-to-filter-{source_id}"));
+    let source_checkout = worktrees.join(format!("{}-{source_id}", names::topic()));
     git(
         &host,
         &[
             "worktree",
             "add",
             "-b",
-            &format!("styra/teach-the-picker-to-filter-{source_id}"),
+            &format!("styra/{}-{source_id}", names::topic()),
             "--",
             source_checkout.to_str().unwrap(),
         ],
@@ -164,12 +167,12 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
     let path = checkout.path.clone().expect("the checkout was just made");
     assert_eq!(
         path,
-        worktrees.join(format!("teach-the-picker-to-filter-{}", branched.id))
+        worktrees.join(format!("{}-{}", names::topic(), branched.id))
     );
     assert_ne!(path, source_checkout, "the two work apart");
     assert_eq!(
         checkout.branch,
-        format!("styra/teach-the-picker-to-filter-{}", branched.id)
+        format!("styra/{}-{}", names::topic(), branched.id)
     );
 
     // And it starts where the source's work had got to, not at the repository's
@@ -184,7 +187,7 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         client.diff_base(&branched.id).unwrap(),
         Some(styra_server::protocol::DiffBase {
             base: source_head.clone(),
-            branch: Some(format!("styra/teach-the-picker-to-filter-{source_id}")),
+            branch: Some(format!("styra/{}-{source_id}", names::topic())),
         })
     );
     assert_eq!(
@@ -365,7 +368,7 @@ fn branching_sessions_can_fork_or_share_the_source_checkout() {
         .unwrap();
     assert_eq!(
         restored_checkout.branch,
-        format!("styra/teach-the-picker-to-filter-{source_id}")
+        format!("styra/{}-{source_id}", names::topic())
     );
     let restored_path = restored_checkout.path.unwrap();
     assert!(restored_path.exists());

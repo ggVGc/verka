@@ -1,6 +1,7 @@
 //! Renderer regressions use presentation fixtures, with no application state.
 use super::*;
 use crate::event_list::*;
+use crate::test_names as names;
 use crate::RenderFeedback;
 use crate::{
     chrome::{PanelChrome, StatusTone},
@@ -139,11 +140,11 @@ fn header_formats_workspace_session_and_source_branch() {
     );
     assert!(!rows[0].contains("codex"), "{}", rows[0]);
     assert!(!rows[0].contains("● running"), "{}", rows[0]);
-    list.chrome.worktree = Some("fix-retries".into());
-    list.chrome.source_branch = Some("main".into());
+    list.chrome.worktree = Some(names::linked().into());
+    list.chrome.source_branch = Some(names::base().into());
     let (rows, _) = draw(&application(&list, &footer), 160, 20);
-    assert!(rows[0].contains("fix-retries"));
-    assert!(rows[0].contains("from main"));
+    assert!(rows[0].contains(names::linked()));
+    assert!(rows[0].contains(&format!("from {}", names::base())));
 }
 
 /// The agent, model and effort the interaction runs with lead the footer,
@@ -179,7 +180,7 @@ fn rebase_status_sits_between_the_log_and_the_footer() {
     let status = styra_protocol::RebaseStatus {
         finished: false,
         succeeded: false,
-        message: "Rebasing onto main (abc123)…".into(),
+        message: format!("Rebasing onto {} (abc123)…", names::base()).into(),
         source_commit: "abc123".into(),
         output: "MODEL: resolving file.rs".into(),
     };
@@ -187,7 +188,7 @@ fn rebase_status_sits_between_the_log_and_the_footer() {
     view.overlays.rebase_status = Some(&status);
     let (rows, _) = draw(&view, 100, 20);
     let (_, title) = locate(&rows, "rebasing interaction");
-    let (_, message) = locate(&rows, "Rebasing onto main");
+    let (_, message) = locate(&rows, format!("Rebasing onto {}", names::base()).as_str());
     let (_, border) = locate(&rows, "┗ ● running");
     assert_eq!(title, 16, "{rows:#?}");
     assert_eq!(message, 17, "{rows:#?}");
@@ -436,13 +437,13 @@ fn integration_target_is_at_the_right_of_the_prompt_title() {
     let footer = footer();
     let mut view = application(&list, &footer);
     view.overlays.integration_message = Some("Ship it");
-    view.overlays.integration_target = Some("release");
+    view.overlays.integration_target = Some(names::target());
     let (rows, _) = draw(&view, 80, 20);
     let (x, y) = locate(&rows, "integration commit message");
-    let (target, ty) = locate(&rows, "into release");
+    let (target, ty) = locate(&rows, &format!("into {}", names::target()));
     assert_eq!(y, ty);
     assert!(target > x);
-    assert!(rows[y].contains("into release ┐"));
+    assert!(rows[y].contains(&format!("into {} ┐", names::target())));
 }
 
 #[test]

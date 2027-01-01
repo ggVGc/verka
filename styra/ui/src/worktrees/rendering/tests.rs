@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 use ratatui::backend::TestBackend;
 use ratatui::Terminal;
 
@@ -22,13 +23,13 @@ fn rendered(view: &WorktreePickerView<'_>) -> String {
 #[test]
 fn the_selected_rows_checkout_is_spelled_out_beneath_the_list() {
     let rows = vec![
-        "fix-flaky-test-s-1  fix the flaky test · live".to_owned(),
-        "tidy-up-s-2  s-2 · completed".to_owned(),
+        format!("{}  fix the flaky test · live", names::linked()),
+        format!("{}  s-2 · completed", names::separate()),
     ];
     let list = FuzzyList::at(&rows, 0);
     let detail = [
-        ("worktree", "/state/worktrees/fix-flaky-test-s-1".to_owned()),
-        ("branch", "styra/fix-flaky-test-s-1".to_owned()),
+        ("worktree", format!("/state/worktrees/{}", names::linked())),
+        ("branch", names::topic().to_owned()),
     ];
     let screen = rendered(&WorktreePickerView {
         scope: "this Workspace",
@@ -40,12 +41,12 @@ fn the_selected_rows_checkout_is_spelled_out_beneath_the_list() {
 
     assert!(screen.contains("worktrees · this Workspace"), "{screen}");
     assert!(screen.contains("fix the flaky test · live"), "{screen}");
-    assert!(screen.contains("tidy-up-s-2"), "{screen}");
+    assert!(screen.contains(names::separate()), "{screen}");
     assert!(
-        screen.contains("/state/worktrees/fix-flaky-test-s-1"),
+        screen.contains(&format!("/state/worktrees/{}", names::linked())),
         "{screen}"
     );
-    assert!(screen.contains("styra/fix-flaky-test-s-1"), "{screen}");
+    assert!(screen.contains(names::topic()), "{screen}");
     assert!(
         screen.contains("no session works in this worktree"),
         "{screen}"

@@ -1,5 +1,6 @@
 use super::test_support::{self, inspect};
 use super::*;
+use crate::test_names as names;
 use styra_protocol::event::{AgentEvent, TurnOutcome, TurnUsage};
 use styra_protocol::{CheckoutState, InteractionSummary};
 use styra_ui::application::MainView;
@@ -300,20 +301,20 @@ fn interaction_with_checkout(id: &str, checkout: Option<CheckoutState>) -> Inter
 fn header_names_the_checked_out_branch_and_any_linked_worktree() {
     for (worktree, branch, expected_worktree, expected_branch) in [
         (
-            "/workspace/.worktrees/fix-retries",
-            Some("styra/fix-retries"),
-            Some("fix-retries"),
-            "styra/fix-retries",
+            format!("{}/.worktrees/{}", names::root(), names::linked()).as_str(),
+            Some(names::topic()),
+            Some(names::linked()),
+            names::topic(),
         ),
-        ("/workspace", Some("main"), None, "main"),
-        ("/workspace", None, None, "detached head"),
+        (names::root(), Some(names::base()), None, names::base()),
+        (names::root(), None, None, "detached head"),
     ] {
         let mut app = test_support::app("s1");
         app.interactions.items = vec![interaction_with_checkout(
             "s1",
             Some(CheckoutState {
                 worktree: worktree.into(),
-                repository: "/workspace".into(),
+                repository: names::root().into(),
                 branch: branch.map(str::to_owned),
             }),
         )];
@@ -430,7 +431,7 @@ fn header_names_integration_once_the_agent_is_gone() {
     let mut app = test_support::app("s1");
     let mut interaction = interaction_with_checkout("s1", None);
     interaction.integration = Some(styra_protocol::Integration {
-        branch: Some("main".into()),
+        branch: Some(names::base().into()),
         commit: "0123456789abcdef".into(),
     });
     interaction.completed = styra_protocol::CompletionState::Sealed;
@@ -442,7 +443,10 @@ fn header_names_integration_once_the_agent_is_gone() {
         let MainView::Events(e) = &v.main else {
             panic!()
         };
-        assert_eq!(e.list.chrome.status, "integrated into main · 0123456");
+        assert_eq!(
+            e.list.chrome.status,
+            format!("integrated into {} · 0123456", names::base()).as_str()
+        );
     });
     assert!(!app.adopt_integration());
 }
@@ -452,7 +456,7 @@ fn integration_prompt_data_resolves_target_branch() {
     let mut app = test_support::app("s1");
     let mut interaction = interaction_with_checkout("s1", None);
     interaction.branched_from = Some(styra_protocol::BranchPoint {
-        branch: Some("release".into()),
+        branch: Some(names::target().into()),
         commit: "0123456".into(),
     });
     app.interactions.items.push(interaction);
@@ -460,7 +464,7 @@ fn integration_prompt_data_resolves_target_branch() {
 
     inspect(&app, |v| {
         assert_eq!(v.overlays.integration_message, Some("Ship it"));
-        assert_eq!(v.overlays.integration_target, Some("release"));
+        assert_eq!(v.overlays.integration_target, Some(names::target()));
     });
 }
 
@@ -471,9 +475,9 @@ fn a_new_interaction_header_names_the_source_branch() {
     app.interactions.items.push(interaction_with_checkout(
         "source-session",
         Some(CheckoutState {
-            branch: Some("styra/source-work".into()),
-            worktree: "/state/worktrees/source-work".into(),
-            repository: "/workspace".into(),
+            branch: Some(names::source().into()),
+            worktree: format!("/state/worktrees/{}", names::linked()).into(),
+            repository: names::root().into(),
         }),
     ));
     inspect(&app, |v| {
@@ -482,16 +486,16 @@ fn a_new_interaction_header_names_the_source_branch() {
         };
         assert_eq!(
             e.list.chrome.source_branch.as_deref(),
-            Some("styra/source-work")
+            Some(names::source())
         );
     });
     // A source standing in the Workspace's own checkout lends nothing of
     // its own: the launch starts from the Workspace branch.
-    app.workspace_branch = Some("main".into());
+    app.workspace_branch = Some(names::base().into());
     app.interactions.items[0].checkout = Some(CheckoutState {
-        branch: Some("main".into()),
-        worktree: "/workspace".into(),
-        repository: "/workspace".into(),
+        branch: Some(names::base().into()),
+        worktree: names::root().into(),
+        repository: names::root().into(),
     });
     inspect(&app, |v| {
         let MainView::Events(e) = &v.main else {
@@ -499,18 +503,18 @@ fn a_new_interaction_header_names_the_source_branch() {
         };
         assert_eq!(
             e.list.chrome.source_branch.as_deref(),
-            Some("main (Workspace)")
+            Some(format!("{} (Workspace)", names::base()).as_str())
         );
     });
     // A chosen base branch is what the launch starts from instead.
-    app.base_branch = Some("release".into());
+    app.base_branch = Some(names::target().into());
     inspect(&app, |v| {
         let MainView::Events(e) = &v.main else {
             panic!()
         };
         assert_eq!(
             e.list.chrome.source_branch.as_deref(),
-            Some("release (base)")
+            Some(format!("{} (base)", names::target()).as_str())
         );
     });
     app.base_branch = None;
@@ -521,7 +525,7 @@ fn a_new_interaction_header_names_the_source_branch() {
         };
         assert_eq!(
             e.list.chrome.source_branch.as_deref(),
-            Some("main (Workspace)")
+            Some(format!("{} (Workspace)", names::base()).as_str())
         );
     });
     app.workspace_branch = None;
@@ -627,7 +631,7 @@ fn the_status_line_names_the_model_and_effort_in_use() {
 fn checkout_diff_layout_feedback_reaches_the_host() {
     let mut app = test_support::app("s1");
     let mut diff = styra_diff::CheckoutDiff::read(styra_diff::DiffTarget {
-        worktree: "/no-such-styra-diff-checkout".into(),
+        worktree: format!("/{}", names::missing()).into(),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),
@@ -655,7 +659,7 @@ fn checkout_diff_layout_feedback_reaches_the_host() {
 fn ctrl_f_moves_the_diff_file_list_below_the_patch_and_back() {
     let mut app = test_support::app("s1");
     app.checkout_diff = Some(crate::checkout_diff::read(styra_diff::DiffTarget {
-        worktree: "/no-such-styra-diff-checkout".into(),
+        worktree: format!("/{}", names::missing()).into(),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),
@@ -687,7 +691,7 @@ fn d_maximizes_the_diff_pane_and_back() {
     use crossterm::event::{KeyCode, KeyEvent};
     let mut app = test_support::app("s1");
     app.checkout_diff = Some(crate::checkout_diff::read(styra_diff::DiffTarget {
-        worktree: "/no-such-styra-diff-checkout".into(),
+        worktree: format!("/{}", names::missing()).into(),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),
@@ -720,7 +724,7 @@ fn d_maximizes_the_diff_pane_and_back() {
 fn opening_a_side_diff_report_keeps_the_events_view() {
     let mut app = test_support::app("s1");
     let mut diff = styra_diff::CheckoutDiff::read(styra_diff::DiffTarget {
-        worktree: "/no-such-styra-diff-checkout".into(),
+        worktree: format!("/{}", names::missing()).into(),
         branch: None,
         base_branch: None,
         base: "HEAD".into(),
@@ -752,9 +756,9 @@ fn checkout_diff_is_dispatched_to_the_side_views() {
     let mut app = test_support::app("s1");
     app.checkout_diff = Some(styra_diff::CheckoutDiff {
         source: styra_diff::Source::Checkout(styra_diff::DiffTarget {
-            worktree: "/state/worktrees/styra-7".into(),
-            branch: Some("styra/rename".into()),
-            base_branch: Some("main".into()),
+            worktree: format!("/state/worktrees/{}", names::linked()).into(),
+            branch: Some(names::topic().into()),
+            base_branch: Some(names::base().into()),
             base: "4bf5c35d".into(),
             branch_point: true,
         }),

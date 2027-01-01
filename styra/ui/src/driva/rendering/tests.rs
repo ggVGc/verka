@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 fn view<'a>(
     editable: bool,
@@ -235,31 +236,28 @@ fn state(worktree: &str, repository: &str, branch: Option<&str>) -> CheckoutStat
 
 #[test]
 fn checkout_rows_name_the_branch_location_and_repository_state() {
+    let linked = format!("/styra/worktrees/{}", names::linked());
     for (name, checkout, present, absent) in [
         (
             "plain",
-            Some(state("/work/project", "/work/project", Some("main"))),
-            vec![(0, "branch"), (0, "main"), (1, "/work/project")],
+            Some(state(names::root(), names::root(), Some(names::base()))),
+            vec![(0, "branch"), (0, names::base()), (1, names::root())],
             vec![(1, "linked")],
         ),
         // A linked checkout also names the repository it belongs to.
         (
             "linked",
-            Some(state(
-                "/styra/worktrees/session",
-                "/work/project",
-                Some("styra/session"),
-            )),
+            Some(state(linked.as_str(), names::root(), Some(names::topic()))),
             vec![
-                (0, "styra/session"),
-                (1, "/styra/worktrees/session"),
-                (1, "linked from /work/project"),
+                (0, names::topic()),
+                (1, linked.as_str()),
+                (1, format!("linked from {}", names::root()).as_str()),
             ],
             vec![],
         ),
         (
             "detached",
-            Some(state("/work", "/work", None)),
+            Some(state(names::root(), names::root(), None)),
             vec![(0, "detached head")],
             vec![],
         ),
@@ -292,7 +290,10 @@ fn checkout_rows_name_the_branch_location_and_repository_state() {
 #[test]
 fn branch_points_name_the_branch_or_detached_head_and_shorten_the_commit() {
     for (branch, expected) in [
-        (Some("main"), "main @ 3f2a1b4c9d"),
+        (
+            Some(names::base()),
+            format!("{} @ 3f2a1b4c9d", names::base()).as_str(),
+        ),
         (None, "detached head @ 3f2a1b4c9d"),
     ] {
         let line = text(vec![branched_from_line(&BranchPoint {
@@ -338,23 +339,30 @@ fn a_linked_worktree_is_named_under_the_worktrees_placeholder() {
     let mut view = view(true, &policy, &policy);
     view.workspace.host_path = Some(PathBuf::from("/home/me/proj"));
     view.workspace.worktrees = Some(PathBuf::from("/store/w1/worktrees"));
-    view.workspace.root = Some(PathBuf::from("/store/w1/worktrees/fix-retries"));
-    view.workspace.working_directory = Some(PathBuf::from("/store/w1/worktrees/fix-retries/src"));
+    view.workspace.root = Some(PathBuf::from("/store/w1/worktrees").join(names::linked()));
+    view.workspace.working_directory = Some(
+        PathBuf::from("/store/w1/worktrees")
+            .join(names::linked())
+            .join("src"),
+    );
     view.checkout = Some(state(
-        "/store/w1/worktrees/fix-retries",
+        format!("/store/w1/worktrees/{}", names::linked()).as_str(),
         "/home/me/proj",
-        Some("styra/fix-retries"),
+        Some(names::topic()),
     ));
     let interaction = text(interaction_lines(&view));
     let workspace = text(workspace_lines(&view));
 
     assert!(
-        row(&interaction, "workspace")
-            .contains("/home/me/proj (<ws>) · rooted at <wt>/fix-retries"),
+        row(&interaction, "workspace").contains(&format!(
+            "/home/me/proj (<ws>) · rooted at <wt>/{}",
+            names::linked()
+        )),
         "{interaction:?}"
     );
-    assert!(row(&interaction, "working dir").contains("<wt>/fix-retries/src"));
-    assert!(row(&interaction, "worktree").contains("<wt>/fix-retries · linked from <ws>"));
+    assert!(row(&interaction, "working dir").contains(&format!("<wt>/{}/src", names::linked())));
+    assert!(row(&interaction, "worktree")
+        .contains(&format!("<wt>/{} · linked from <ws>", names::linked())));
     assert!(row(&workspace, "worktrees").contains("/store/w1/worktrees (<wt>)"));
     assert!(row(&workspace, "host path").contains("<ws>"));
 }

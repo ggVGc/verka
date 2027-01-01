@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_names as names;
 
 /// The TUI tests' one Workspace fixture. Tests that need other values
 /// override them with struct update syntax, so a new field is added here (or
@@ -94,13 +95,13 @@ fn the_checkout_branch_falls_back_to_the_host_directory() {
     let status = std::process::Command::new("git")
         .arg("-C")
         .arg(temp.path())
-        .args(["init", "-q", "-b", "trunk"])
+        .args(["init", "-q", "-b", names::base()])
         .status()
         .unwrap();
     assert!(status.success());
     let mut location = Location::default();
     location.show(&workspace("w-1", None, temp.path().to_str().unwrap()));
-    assert_eq!(location.checkout_branch().as_deref(), Some("trunk"));
+    assert_eq!(location.checkout_branch().as_deref(), Some(names::base()));
 
     location.git_repository = Some(temp.path().join("not-a-checkout"));
     assert_eq!(location.checkout_branch(), None);

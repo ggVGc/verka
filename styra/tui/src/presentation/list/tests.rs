@@ -1,6 +1,7 @@
 use super::super::{apply_feedback, test_support};
 use super::view;
 use crate::app::App;
+use crate::test_names as names;
 
 use styra_protocol::event::AgentEvent;
 
@@ -12,7 +13,7 @@ fn a_branch_marker_names_the_worktree_only_when_it_differs() {
     use styra_protocol::{CheckoutState, InteractionActivity, InteractionSummary};
     let checkout = |worktree: &str| CheckoutState {
         worktree: worktree.into(),
-        repository: "/workspace".into(),
+        repository: names::root().into(),
         branch: None,
     };
     let interaction = |id: &str, checkout| InteractionSummary {
@@ -24,10 +25,12 @@ fn a_branch_marker_names_the_worktree_only_when_it_differs() {
         session: "child".into(),
         name: None,
     };
-    let linked = Some(checkout("/workspace/.worktrees/fix-retries"));
-    let main = Some(checkout("/workspace"));
+    let linked = Some(checkout(
+        format!("{}/.worktrees/{}", names::root(), names::linked()).as_str(),
+    ));
+    let main = Some(checkout(names::root()));
     for (here, there, expected) in [
-        (main.clone(), linked.clone(), Some("fix-retries")),
+        (main.clone(), linked.clone(), Some(names::linked())),
         (linked.clone(), main.clone(), Some("main checkout")),
         (linked.clone(), linked.clone(), None),
         (None, linked.clone(), None),

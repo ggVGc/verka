@@ -1,3 +1,4 @@
+use crate::test_names as names;
 #[cfg(feature = "renderer")]
 use ratatui::{backend::TestBackend, buffer::Buffer, Frame, Terminal};
 
@@ -37,6 +38,6 @@ pub(crate) fn git(directory: &std::path::Path, args: &[&str]) -> String {
 pub(crate) fn repository(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::Builder::new().prefix(name).tempdir().unwrap();
     let root = directory.path().to_owned();
-    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["init", "-q", "-b", names::base()]);
     (directory, root)
 }

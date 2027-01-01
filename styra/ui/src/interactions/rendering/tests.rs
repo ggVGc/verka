@@ -1,5 +1,7 @@
 use super::*;
+use crate::test_names as names;
 use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
+use std::sync::LazyLock;
 
 /// Column widths for scrolling an 80-cell pane none of whose rows are
 /// expanded, where only the pane's width matters.
@@ -87,7 +89,7 @@ fn row(
 
 #[test]
 fn a_switched_branch_is_visible() {
-    for actual in ["other", "detached head"] {
+    for actual in [names::other(), "detached head"] {
         let mut switched = row("task", 0, None);
         if let InteractionRow::Interaction {
             branch,
@@ -96,7 +98,7 @@ fn a_switched_branch_is_visible() {
         } = &mut switched
         {
             *branch = Some(actual);
-            *expected_branch = Some("assigned");
+            *expected_branch = Some(names::current());
         }
         let view = InteractionNavigator {
             rows: vec![switched],
@@ -104,7 +106,7 @@ fn a_switched_branch_is_visible() {
         };
         let screen = squeezed(&rendered_at(&view, 120));
         assert!(
-            screen.contains(&format!("task {actual} (≠ assigned) gpt-5")),
+            screen.contains(&format!("task {actual} (≠ {}) gpt-5", names::current())),
             "{screen}"
         );
     }
@@ -120,24 +122,43 @@ fn a_worktree_is_named_in_the_branch_column() {
             branch, worktree, ..
         } = &mut named
         {
-            *branch = Some("feature");
-            *worktree = Some("auth".into());
+            *branch = Some(names::topic());
+            *worktree = Some(names::linked().into());
         }
         let view = InteractionNavigator {
             rows: vec![named],
             ..many_rows(0)
         };
         let screen = squeezed(&rendered_at(&view, 120));
-        assert!(screen.contains("task [auth] feature gpt-5"), "{screen}");
+        assert!(
+            screen.contains(&format!(
+                "task [{}] {} gpt-5",
+                names::linked(),
+                names::topic()
+            )),
+            "{screen}"
+        );
     }
 }
+
+static QUALIFIED: LazyLock<String> =
+    LazyLock::new(|| format!("{}/{}", names::source(), names::topic()));
 
 /// A worktree's row says where its work goes after its branch.
 #[test]
 fn a_worktree_names_its_target() {
+    let topic = names::topic();
+    let base = names::base();
+    let other = names::other();
     for (actual, shown) in [
-        ("styra/feature", "task [feature] → main gpt-5"),
-        ("other", "task [feature] other → main gpt-5"),
+        (
+            QUALIFIED.as_str(),
+            format!("task [{topic}] → {base} gpt-5").as_str(),
+        ),
+        (
+            other,
+            format!("task [{topic}] {other} → {base} gpt-5").as_str(),
+        ),
     ] {
         let mut named = row("task", 0, None);
         if let InteractionRow::Interaction {
@@ -148,8 +169,8 @@ fn a_worktree_names_its_target() {
         } = &mut named
         {
             *branch = Some(actual);
-            *worktree = Some("feature".into());
-            *into = Some("main".into());
+            *worktree = Some(names::topic().into());
+            *into = Some(names::base().into());
         }
         let view = InteractionNavigator {
             rows: vec![named],
@@ -176,9 +197,9 @@ fn a_branch_sharing_its_sources_checkout_points_up() {
             ..
         } = &mut row
         {
-            *branch = Some("feature");
+            *branch = Some(names::topic());
             *expected_branch = expected;
-            *worktree = Some("auth".into());
+            *worktree = Some(names::linked().into());
             *same_as_source = true;
         }
         row
@@ -194,9 +215,14 @@ fn a_branch_sharing_its_sources_checkout_points_up() {
     let screen = drawn(sharing(None));
     assert!(screen.contains("task ↑ gpt-5"), "{screen}");
 
-    let screen = drawn(sharing(Some("assigned")));
+    let screen = drawn(sharing(Some(names::current())));
     assert!(
-        screen.contains("task [auth] feature (≠ assigned) gpt-5"),
+        screen.contains(&format!(
+            "task [{}] {} (≠ {}) gpt-5",
+            names::linked(),
+            names::topic(),
+            names::current()
+        )),
         "{screen}"
     );
 }
@@ -205,18 +231,30 @@ fn a_branch_sharing_its_sources_checkout_points_up() {
 /// followed by the branch again, unless the checkout has switched away.
 #[test]
 fn a_worktree_named_after_its_branch_is_named_once() {
+    let topic = names::topic();
+    let assigned = names::current();
+    static SIMILAR: LazyLock<String> =
+        LazyLock::new(|| format!("{}/{}d", names::other(), names::topic()));
     for (actual, expected, shown) in [
-        ("styra/feature", None, "task [feature] gpt-5"),
         (
-            "other/featured",
+            QUALIFIED.as_str(),
             None,
-            "task [feature] other/featured gpt-5",
+            format!("task [{topic}] gpt-5").as_str(),
         ),
-        ("feature", None, "task [feature] gpt-5"),
         (
-            "feature",
-            Some("assigned"),
-            "task [feature] feature (≠ assigned) gpt-5",
+            SIMILAR.as_str(),
+            None,
+            format!("task [{topic}] {} gpt-5", *SIMILAR).as_str(),
+        ),
+        (
+            names::topic(),
+            None,
+            format!("task [{topic}] gpt-5").as_str(),
+        ),
+        (
+            names::topic(),
+            Some(names::current()),
+            format!("task [{topic}] {topic} (≠ {assigned}) gpt-5").as_str(),
         ),
     ] {
         let mut named = row("task", 0, None);
@@ -229,7 +267,7 @@ fn a_worktree_named_after_its_branch_is_named_once() {
         {
             *branch = Some(actual);
             *expected_branch = expected;
-            *worktree = Some("feature".into());
+            *worktree = Some(names::topic().into());
         }
         let view = InteractionNavigator {
             rows: vec![named],
@@ -244,10 +282,20 @@ fn a_worktree_named_after_its_branch_is_named_once() {
 /// start and end that tell it apart, before the name is cut at all.
 #[test]
 fn a_long_branch_is_cut_in_the_middle() {
+    static LONG: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{}/{}-{}-{}-{}",
+            names::source(),
+            names::topic(),
+            names::other(),
+            names::base(),
+            names::target()
+        )
+    });
     let title = "a title that fits its column";
     let mut long = row(title, 0, None);
     if let InteractionRow::Interaction { branch, .. } = &mut long {
-        *branch = Some("feature/start-of-a-very-long-branch-name-end");
+        *branch = Some(LONG.as_str());
     }
     let view = InteractionNavigator {
         rows: vec![long],
@@ -256,7 +304,7 @@ fn a_long_branch_is_cut_in_the_middle() {
     let screen = squeezed(&rendered_at(&view, 70));
     assert!(screen.contains(title), "{screen}");
     assert!(
-        screen.contains("feature/start-of…g-branch-name-end"),
+        screen.contains(&format!("{}…{}", &LONG[..16], &LONG[LONG.len() - 17..])),
         "{screen}"
     );
 }
@@ -315,7 +363,7 @@ fn renders_grouping_activity_and_continuation_rows() {
                 branch_link: BranchLink::None,
                 depth: 0,
                 model: "gpt-5",
-                branch: Some("fix"),
+                branch: Some(names::topic()),
                 expected_branch: None,
                 worktree: None,
                 same_as_source: false,
@@ -339,7 +387,10 @@ fn renders_grouping_activity_and_continuation_rows() {
     let screen = rendered_at(&view, 120);
     assert!(screen.contains("Payments"), "{screen}");
     assert!(
-        squeezed(&screen).contains("repair checkout #bug #urgent fix NEWLY IDLE gpt-5"),
+        squeezed(&screen).contains(&format!(
+            "repair checkout #bug #urgent {} NEWLY IDLE gpt-5",
+            names::topic()
+        )),
         "{screen}"
     );
     assert!(screen.contains("  NEWLY IDLE"), "{screen}");
@@ -385,7 +436,7 @@ fn an_expanded_row_shows_its_whole_name_and_cuts_the_other_columns_instead() {
     // The row itself carries the whole name, and the branch still has room
     // beside it; the model, last to be given any, is cut.
     assert!(lines[1].contains(name), "{lines:#?}");
-    assert!(lines[1].contains("feature"), "{lines:#?}");
+    assert!(lines[1].contains(names::topic()), "{lines:#?}");
     assert!(!lines[1].contains("sonnet"), "{lines:#?}");
     // It is not repeated beneath, where only the first message goes.
     assert_eq!(lines.join("").matches("declined cards").count(), 1);
@@ -461,7 +512,7 @@ fn placed(
         branches: 0,
         branch_link: BranchLink::None,
         model: "sonnet",
-        branch: Some("feature"),
+        branch: Some(names::topic()),
         expected_branch: None,
         worktree: None,
         same_as_source: false,
@@ -512,11 +563,19 @@ fn rows_step_in_under_their_workspace_and_source() {
     assert!(screen[1].starts_with("┃Payments ───"), "{screen:#?}");
     assert!(screen[1].ends_with("─┃"), "{screen:#?}");
     assert!(
-        screen[2].starts_with(&format!("┃{}  feature  sonnet", lead("  ●  source"))),
+        screen[2].starts_with(&format!(
+            "┃{}  {}  sonnet",
+            lead("  ●  source"),
+            names::topic()
+        )),
         "{screen:#?}"
     );
     assert!(
-        screen[3].starts_with(&format!("┃{}  feature  sonnet", lead("   └─  ●  branch"))),
+        screen[3].starts_with(&format!(
+            "┃{}  {}  sonnet",
+            lead("   └─  ●  branch"),
+            names::topic()
+        )),
         "{screen:#?}"
     );
     assert!(screen[4].starts_with("┃          « preview"), "{screen:#?}");
@@ -528,7 +587,11 @@ fn rows_step_in_under_their_workspace_and_source() {
     };
     let screen = lines(&one);
     assert!(
-        screen[1].starts_with(&format!("┃{}  feature  sonnet", lead(" ●  alone"))),
+        screen[1].starts_with(&format!(
+            "┃{}  {}  sonnet",
+            lead(" ●  alone"),
+            names::topic()
+        )),
         "{screen:#?}"
     );
 }
@@ -618,7 +681,7 @@ fn a_worktree_shared_with_the_cursor_is_highlighted() {
             ..
         } = &mut row
         {
-            *branch = Some("feature");
+            *branch = Some(names::topic());
             *named = Some(worktree.into());
             *shared_worktree = shared;
             *last_message = None;
@@ -626,9 +689,9 @@ fn a_worktree_shared_with_the_cursor_is_highlighted() {
         row
     };
     let mut rows = vec![
-        worktree_row("one", "auth", false),
-        worktree_row("two", "auth", true),
-        worktree_row("three", "docs", false),
+        worktree_row("one", names::linked(), false),
+        worktree_row("two", names::linked(), true),
+        worktree_row("three", names::separate(), false),
     ];
     if let InteractionRow::Interaction { selected, .. } = &mut rows[0] {
         *selected = true;
@@ -672,7 +735,7 @@ fn the_cursors_branch_root_is_highlighted() {
             ..
         } = &mut row
         {
-            *branch = Some("feature");
+            *branch = Some(names::topic());
             *named = worktree.map(Into::into);
             *branch_root = root;
             *last_message = None;
@@ -680,7 +743,7 @@ fn the_cursors_branch_root_is_highlighted() {
         row
     };
     let mut rows = vec![
-        root_row("one", Some("auth"), true),
+        root_row("one", Some(names::linked()), true),
         root_row("two", None, true),
         root_row("three", None, false),
     ];
@@ -713,7 +776,7 @@ fn the_cursors_branch_root_is_highlighted() {
     let x = (0..100).find(|&x| buffer[(x, 1)].symbol() == "[").unwrap();
     assert_eq!(buffer[(x + 1, 1)].fg, lifted);
     // The branch, in the main checkout.
-    let branch = first_cell(2, "f");
+    let branch = first_cell(2, &names::topic()[..1]);
     assert_eq!(branch.fg, lifted);
     assert!(branch.modifier.contains(Modifier::BOLD));
     // Its name is tinted, unlike another top-level row's.
@@ -735,7 +798,18 @@ fn the_cursors_branch_root_is_highlighted() {
 /// branch column even when it has no branch of its own.
 #[test]
 fn a_long_branch_is_shown_in_full() {
-    let branch_name = "styra/align-live-interactions-columns-1792571015193";
+    static LONG: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{}/{}-{}-{}-{}-{}",
+            names::source(),
+            names::topic(),
+            names::other(),
+            names::base(),
+            names::target(),
+            names::child()
+        )
+    });
+    let branch_name = LONG.as_str();
     let mut long = placed("solo", 0, None);
     if let InteractionRow::Interaction { branch, .. } = &mut long {
         *branch = Some(branch_name);
@@ -806,7 +880,11 @@ fn long_names_use_spare_space_and_columns_stay_aligned() {
             assert!(!screen[1].contains(name), "{screen:#?}");
             assert!(screen[1].contains('…'), "{screen:#?}");
         }
-        for column in ["  feature", "  #bug", "  sonnet"] {
+        for column in [
+            format!("  {}", names::topic()).as_str(),
+            "  #bug",
+            "  sonnet",
+        ] {
             let at = |line: &str| {
                 let byte = line.find(column).expect("column is visible");
                 line[..byte].chars().count()

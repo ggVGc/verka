@@ -1,13 +1,18 @@
 use super::*;
+use crate::test_names as names;
 #[cfg(feature = "renderer")]
 use crate::test_support::{draw as draw_frame, rows as buffer_rows};
 use crate::test_support::{git, repository};
 use crate::view::removed_rows;
 
+fn checkout_root() -> &'static Path {
+    Path::new(names::root())
+}
+
 fn two_files() -> CheckoutDiff {
     let mut diff = CheckoutDiff::new(
         Source::Checkout(DiffTarget {
-            worktree: PathBuf::from("/w"),
+            worktree: checkout_root().to_owned(),
             branch: None,
             base_branch: None,
             base: "4bf5c35d".into(),
@@ -196,7 +201,8 @@ fn layout_changes_and_resizing_preserve_source_locations() {
     draw(&mut diff, 120);
     assert!(diff.rendered_side);
     assert_eq!(location(&diff), before);
-    diff.jump_to(Path::new("/w/a.txt"), Some(41)).unwrap();
+    diff.jump_to(&checkout_root().join("a.txt"), Some(41))
+        .unwrap();
     draw(&mut diff, 160);
     assert_eq!(location(&diff), Some(41));
 }
@@ -209,7 +215,8 @@ fn jump_focuses_the_matching_file_and_hunk_line() {
             @@ -30 +30 @@\n-last\n+end\n"
         .into());
     diff.scroll.offset = 2;
-    diff.jump_to(Path::new("/w/b.txt"), Some(30)).unwrap();
+    diff.jump_to(&checkout_root().join("b.txt"), Some(30))
+        .unwrap();
     assert!(diff.per_file);
     assert_eq!(diff.selected_file, 1);
     assert_eq!(diff.combined_scroll.offset, 2);
@@ -218,22 +225,24 @@ fn jump_focuses_the_matching_file_and_hunk_line() {
     assert_eq!(diff.shown_text().unwrap().lines().nth(row), Some("+end"));
 
     diff.hide_removed = true;
-    diff.jump_to(Path::new("/w/b.txt"), Some(11)).unwrap();
+    diff.jump_to(&checkout_root().join("b.txt"), Some(11))
+        .unwrap();
     let shown = rows(diff.shown_text().unwrap(), Hidden::removed(true), true);
     let row = line_at(&shown, usize::from(diff.scroll.clamped())).unwrap();
     assert_eq!(diff.shown_text().unwrap().lines().nth(row), Some("+new"));
-    diff.jump_to(Path::new("/w/b.txt"), Some(10)).unwrap();
+    diff.jump_to(&checkout_root().join("b.txt"), Some(10))
+        .unwrap();
     let offset = diff.scroll.offset;
     for (path, line) in [
-        ("/w/b.txt", Some(20)),
-        ("/w/unchanged", None),
-        ("/else/b.txt", None),
+        (checkout_root().join("b.txt"), Some(20)),
+        (checkout_root().join("unchanged"), None),
+        (PathBuf::from("/else/b.txt"), None),
     ] {
-        assert!(diff.jump_to(Path::new(path), line).is_err());
+        assert!(diff.jump_to(&path, line).is_err());
         assert_eq!(diff.scroll.offset, offset);
         assert_eq!(diff.selected_file, 1);
     }
-    diff.jump_to(Path::new("/w/a.txt"), None).unwrap();
+    diff.jump_to(&checkout_root().join("a.txt"), None).unwrap();
     assert_eq!((diff.selected_file, diff.scroll.offset), (0, 0));
 }
 
@@ -293,11 +302,11 @@ fn a_supplied_diff_changes_only_when_replaced() {
         one.into(),
         Supplied {
             label: "turn 1".into(),
-            root: Some(PathBuf::from("/w")),
+            root: Some(checkout_root().to_owned()),
         },
     );
     assert!(!diff.refresh());
-    assert_eq!(diff.root(), Some(Path::new("/w")));
+    assert_eq!(diff.root(), Some(checkout_root()));
     diff.apply(Action::ToggleFiles);
     diff.scroll.offset = 3;
 
@@ -306,14 +315,14 @@ fn a_supplied_diff_changes_only_when_replaced() {
     assert!(!diff.replace(Ok(two)));
     assert_eq!(diff.selected_path().as_deref(), Some("b.txt"));
     assert_eq!(diff.scroll.offset, 3);
-    assert!(diff.jump_to(Path::new("/w/a.txt"), None).is_ok());
+    assert!(diff.jump_to(&checkout_root().join("a.txt"), None).is_ok());
 
     let Source::Supplied(supplied) = &mut diff.source else {
         unreachable!("the diff was supplied");
     };
     supplied.root = None;
     assert!(diff.location().is_err());
-    assert!(diff.jump_to(Path::new("/w/a.txt"), None).is_err());
+    assert!(diff.jump_to(&checkout_root().join("a.txt"), None).is_err());
 }
 
 /// The same keys scroll the combined diff and walk the files of the

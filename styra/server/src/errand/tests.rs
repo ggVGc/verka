@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent::Effort;
+use crate::test_names as names;
 use std::os::unix::fs::PermissionsExt;
 
 /// An errand profile built against a stub agent, so the test states what
@@ -99,7 +100,7 @@ fn a_resumed_errand_writes_nothing_back() {
         working_directory: "/tmp/styra/workspace".into(),
         mounts: vec![
             MountSpec {
-                source: "/host/checkout".into(),
+                source: Path::new("/host").join(names::checkout()),
                 destination: "/tmp/styra/workspace".into(),
                 writable: false,
             },
@@ -109,7 +110,7 @@ fn a_resumed_errand_writes_nothing_back() {
                 writable: true,
             },
             MountSpec {
-                source: "/host/checkout".into(),
+                source: Path::new("/host").join(names::checkout()),
                 destination: "/tmp/styra/workspace".into(),
                 writable: false,
             },
