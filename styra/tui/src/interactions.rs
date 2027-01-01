@@ -5,6 +5,7 @@
 //! Interaction currently on screen. [`crate::presentation::interactions`] renders it.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 mod time_filter;
@@ -1241,7 +1242,9 @@ impl LiveInteractions {
         let same_worktree = live_alongside
             .iter()
             .copied()
-            .filter(|(_, index)| self.items[*index].workspace == self.items[hidden].workspace)
+            .filter(|(_, index)| {
+                worktree_path(&self.items[*index]) == worktree_path(&self.items[hidden])
+            })
             .collect::<Vec<_>>();
         let nearest = |rows: &[(usize, usize)]| {
             rows.iter()
@@ -1399,9 +1402,20 @@ pub(crate) fn same_checkout(
             in_main_checkout(right, workspaces),
         ) {
             (true, true) => true,
-            (false, false) => left.workspace == right.workspace,
+            (false, false) => worktree_path(left) == worktree_path(right),
             _ => false,
         }
+}
+
+/// The root of the working tree `interaction` works in now, as Git reports
+/// it. The directory it was launched in only stands in until Git has been
+/// asked: that one may be a subdirectory of the worktree, and stays put when
+/// the agent moves to another.
+pub(crate) fn worktree_path(interaction: &InteractionSummary) -> &Path {
+    interaction
+        .checkout
+        .as_ref()
+        .map_or(&interaction.workspace, |checkout| &checkout.worktree)
 }
 
 /// One entry of the list, placed where the navigator draws it: a branch

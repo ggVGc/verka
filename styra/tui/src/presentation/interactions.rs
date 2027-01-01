@@ -210,10 +210,9 @@ pub(crate) fn view(app: &App) -> InteractionNavigator<'_> {
 
 /// The worktree `interaction` works in, by its directory's name.
 fn worktree_name(interaction: &InteractionSummary) -> Cow<'_, str> {
-    interaction
-        .workspace
-        .file_name()
-        .unwrap_or(interaction.workspace.as_os_str())
+    let path = crate::interactions::worktree_path(interaction);
+    path.file_name()
+        .unwrap_or(path.as_os_str())
         .to_string_lossy()
 }
 

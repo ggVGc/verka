@@ -1378,6 +1378,33 @@ fn the_worktree_jump_cycles_through_the_cursors_worktree() {
     assert_eq!(live.cursor("spike"), "spike");
 }
 
+/// Which worktree an interaction works in is Git's answer, not the directory
+/// it was launched in: that may be a subdirectory, or one the agent has left.
+#[test]
+fn a_worktree_is_told_by_its_root_rather_than_the_launch_directory() {
+    use InteractionActivity::Pending;
+    let rework = worktree(interaction("rework", Pending), "auth", "main");
+    let mut nested = worktree(interaction("nested", Pending), "auth", "main");
+    nested.workspace = PathBuf::from("/worktrees/auth/server");
+    let mut moved = worktree(interaction("moved", Pending), "auth", "main");
+    moved.workspace = PathBuf::from("/worktrees/spike");
+    let mut left = worktree(interaction("left", Pending), "spike", "main");
+    left.workspace = rework.workspace.clone();
+
+    assert!(same_checkout(&rework, &nested, &[]));
+    assert!(same_checkout(&rework, &moved, &[]));
+    assert!(!same_checkout(&rework, &left, &[]));
+
+    let mut finished = rework;
+    finished.completed = CompletionState::Completed;
+    let mut live = LiveInteractions::default();
+    live.open(vec![finished, left, nested], vec![]);
+    assert_eq!(
+        live.select_past_hidden("rework", None).unwrap().id,
+        "nested"
+    );
+}
+
 /// A branch working in a worktree of its own hangs beneath the entry it
 /// came from, after that entry's earlier branches, rather than sorting
 /// wherever its own place in the item order would put it.

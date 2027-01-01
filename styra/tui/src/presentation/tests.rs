@@ -328,6 +328,33 @@ fn header_names_the_checked_out_branch_and_any_linked_worktree() {
 }
 
 #[test]
+fn the_navigator_names_the_worktree_rather_than_the_launch_directory() {
+    for launched_in in ["/worktrees/fix-retries/server", "/worktrees/elsewhere"] {
+        let mut app = test_support::app("s1");
+        app.interactions.only_current_workspace = false;
+        let mut interaction = interaction_with_checkout(
+            "s1",
+            Some(CheckoutState {
+                worktree: "/worktrees/fix-retries".into(),
+                repository: "/workspace".into(),
+                branch: Some("styra/fix-retries".into()),
+            }),
+        );
+        interaction.workspace = launched_in.into();
+        app.interactions.items = vec![interaction];
+        let names = super::interactions::view(&app)
+            .rows
+            .into_iter()
+            .filter_map(|row| match row {
+                styra_ui::interactions::InteractionRow::Interaction { worktree, .. } => worktree,
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["fix-retries"]);
+    }
+}
+
+#[test]
 fn event_list_data_carries_both_filter_flags() {
     let mut app = test_support::app("s1");
     for (all, minor) in [(false, false), (true, false), (true, true)] {
